@@ -3,22 +3,58 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Subtle inner border frame -->
     <path
         android:fillColor="#00000000"
         android:pathData="M24,18 L84,18 C87.3,18 90,20.7 90,24 L90,84 C90,87.3 87.3,90 84,90 L24,90 C20.7,90 18,87.3 18,84 L18,24 C18,20.7 20.7,18 24,18 Z"
         android:strokeWidth="1.2"
-        android:strokeColor="#222222" />
+        android:strokeColor="#262626" />
+
+    <!-- Bold geometric P (shifted up slightly to give clean space for PLAYER below) -->
     <path
         android:fillColor="#FFFFFF"
         android:fillType="evenOdd"
-        android:pathData="M24,33 L44,33 C51.5,33 55,37.5 55,44.5 C55,51.5 51.5,56 44,56 L33,56 L33,75 L24,75 Z M33,40.5 L42.5,40.5 C45.5,40.5 46.8,42 46.8,44.5 C46.8,47 45.5,48.5 42.5,48.5 L33,48.5 Z" />
+        android:pathData="M26,27 L44.5,27 C51.4,27 54.6,31.1 54.6,37.6 C54.6,44.1 51.4,48.2 44.5,48.2 L34.3,48.2 L34.3,65.8 L26,65.8 Z M34.3,33.9 L43.1,33.9 C45.8,33.9 47,35.3 47,37.6 C47,39.9 45.8,41.3 43.1,41.3 L34.3,41.3 Z" />
+
+    <!-- Precision-cut X: primary diagonal -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M55,33 L64.5,33 L84,75 L74.5,75 Z" />
+        android:pathData="M54.6,27 L63.4,27 L81.4,65.8 L72.6,65.8 Z" />
+
+    <!-- Precision-cut X: split cross-wings -->
     <path
         android:fillColor="#D4D4D8"
-        android:pathData="M74.5,33 L84,33 L75.8,50.6 L71.1,40.3 Z" />
+        android:pathData="M72.6,27 L81.4,27 L73.8,43.2 L69.5,33.7 Z" />
     <path
         android:fillColor="#D4D4D8"
-        android:pathData="M63.2,57.4 L67.9,67.7 L64.5,75 L55,75 Z" />
+        android:pathData="M62.2,49.5 L66.5,59 L63.4,65.8 L54.6,65.8 Z" />
+
+    <!-- Crisp geometric vector text: P L A Y E R -->
+    <!-- P -->
+    <path
+        android:fillColor="#D4D4D8"
+        android:fillType="evenOdd"
+        android:pathData="M27,73 L31.2,73 C32.7,73 33.5,73.9 33.5,75.3 C33.5,76.7 32.7,77.6 31.2,77.6 L28.8,77.6 L28.8,81 L27,81 Z M28.8,74.5 L30.8,74.5 C31.4,74.5 31.7,74.8 31.7,75.3 C31.7,75.8 31.4,76.1 30.8,76.1 L28.8,76.1 Z" />
+    <!-- L -->
+    <path
+        android:fillColor="#D4D4D8"
+        android:pathData="M36.5,73 L38.3,73 L38.3,79.4 L42.2,79.4 L42.2,81 L36.5,81 Z" />
+    <!-- A -->
+    <path
+        android:fillColor="#D4D4D8"
+        android:fillType="evenOdd"
+        android:pathData="M47.4,73 L49.4,73 L52.4,81 L50.4,81 L49.7,79.1 L47.1,79.1 L46.4,81 L44.4,81 Z M48.4,75.1 L47.6,77.6 L49.2,77.6 Z" />
+    <!-- Y -->
+    <path
+        android:fillColor="#D4D4D8"
+        android:pathData="M54.3,73 L56.3,73 L58,76.2 L59.7,73 L61.7,73 L58.9,77.9 L58.9,81 L57.1,81 L57.1,77.9 Z" />
+    <!-- E -->
+    <path
+        android:fillColor="#D4D4D8"
+        android:pathData="M64.4,73 L70.2,73 L70.2,74.5 L66.2,74.5 L66.2,76.2 L69.6,76.2 L69.6,77.7 L66.2,77.7 L66.2,79.5 L70.3,79.5 L70.3,81 L64.4,81 Z" />
+    <!-- R -->
+    <path
+        android:fillColor="#D4D4D8"
+        android:fillType="evenOdd"
+        android:pathData="M73.3,73 L77.5,73 C79.1,73 80,73.9 80,75.3 C80,76.4 79.4,77.2 78.3,77.5 L80.2,81 L78.1,81 L76.4,77.7 L75.1,77.7 L75.1,81 L73.3,81 Z M75.1,74.5 L77.1,74.5 C77.8,74.5 78.1,74.8 78.1,75.3 C78.1,75.9 77.8,76.2 77.1,76.2 L75.1,76.2 Z" />
 </vector>

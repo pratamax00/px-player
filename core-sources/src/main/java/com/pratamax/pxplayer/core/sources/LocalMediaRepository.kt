@@ -27,6 +27,23 @@ data class LocalVideoItem(
             height > 0 -> "${height}p"
             else -> "HD"
         }
+
+    val durationLabel: String
+        get() {
+            val totalSec = (durationMs / 1000L).coerceAtLeast(0L)
+            val h = totalSec / 3600
+            val m = (totalSec % 3600) / 60
+            val s = totalSec % 60
+            return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+        }
+
+    val sizeLabel: String
+        get() = when {
+            sizeBytes >= 1_073_741_824L -> "%.1f GB".format(sizeBytes / 1_073_741_824.0)
+            sizeBytes >= 1_048_576L -> "%.0f MB".format(sizeBytes / 1_048_576.0)
+            sizeBytes >= 1024L -> "%.0f KB".format(sizeBytes / 1024.0)
+            else -> "$sizeBytes B"
+        }
 }
 
 data class LocalVideoFolder(

@@ -3,13 +3,15 @@ package com.pratamax.pxplayer
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import com.pratamax.pxplayer.core.sources.LocalMediaRepository
 import com.pratamax.pxplayer.core.updater.GitHubUpdater
@@ -18,9 +20,13 @@ import com.pratamax.pxplayer.ui.theme.PxPlayerTheme
 
 class MainActivity : ComponentActivity() {
 
+    private var refreshNonce by mutableIntStateOf(0)
+
     private val requestMediaPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { /* UI akan menyegarkan daftar saat izin diberikan */ }
+    ) { granted ->
+        if (granted) refreshNonce++
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,6 +44,8 @@ class MainActivity : ComponentActivity() {
                     store = app.store,
                     localRepo = localRepo,
                     updater = updater,
+                    refreshNonce = refreshNonce,
+                    onRequestPermission = { ensureVideoPermission() },
                     onPlayMedia = { title, uri, mediaKey, sourceType, startPosMs ->
                         val intent = Intent(this, PlayerActivity::class.java).apply {
                             data = uri
@@ -51,6 +59,11 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshNonce++
     }
 
     private fun ensureVideoPermission() {

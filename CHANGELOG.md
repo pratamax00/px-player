@@ -2,6 +2,13 @@
 
 Semua perubahan penting pada proyek ini dicatat dalam berkas ini.
 
+## [v0.1.1] — 2026-12-07
+
+- **Ikon APK Identik Desain (`PX + PLAYER`):** Memperbarui `ic_launcher_foreground.xml` agar menampilkan logo geometris `PX` lengkap dengan teks vector `PLAYER` di bawahnya.
+- **Thumbnail Video Asli + Cache (`VideoThumbnailCache`):** Menampilkan thumbnail video asli secara asinkron dengan `LruCache` pada Hero Card *Lanjutkan Menonton*, daftar *Video Terbaru*, dan browser *Video Lokal* lengkap dengan badge durasi, resolusi (`4K`/`1080p`), ukuran file, serta progress bar resume.
+- **Revisi Total UI/UX Beranda, Lokal & Navbar:** Menghapus kotak URL mentah dari Beranda (pindah ke dialog tombol `URL` rapi di header), menambahkan Search Bar AMOLED, filter chip per-folder, toggle tampilan List / Grid 2 kolom, auto-refresh saat izin video diberikan/`ON_RESUME`, dan Bottom Navigation Bar dengan Material Icons asli.
+- **Player OSD MX-Style Pro:** Memperbarui seluruh kontrol OSD dengan Material Icons asli, auto-hide OSD 4 detik, serta dialog pemilih trek Audio & Subtitle nyata.
+
 ## [v0.1.0] — 2026-12-07
 
 - **Fondasi Proyek & CI/CD Rilis Otomatis:** Menyiapkan struktur Gradle multi-modul (`app`, `core-player`, `core-jellyfin`, `core-sources`, `core-storage`), dokumentasi lengkap standar PX (`docs/` + `AGENTS.md`), dan `.github/workflows/build.yml` dengan signing `KEYSTORE_BASE64` untuk rilis GitHub otomatis.
