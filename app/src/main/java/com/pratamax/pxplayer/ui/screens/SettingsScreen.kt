@@ -12,17 +12,14 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material3.Button
@@ -51,7 +48,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.pratamax.pxplayer.BuildConfig
 import com.pratamax.pxplayer.core.storage.DecoderMode
-import com.pratamax.pxplayer.core.storage.JellyfinPolicyMode
+import com.pratamax.pxplayer.core.storage.JellyfinStreamMode
+import com.pratamax.pxplayer.core.storage.MediaSourceMode
 import com.pratamax.pxplayer.core.storage.PxPlayerSettings
 import com.pratamax.pxplayer.ui.components.SectionLabel
 import com.pratamax.pxplayer.ui.theme.PxColors
@@ -65,86 +63,41 @@ fun SettingsScreen(
     onUpdateSettings: (PxPlayerSettings) -> Unit,
     onResetSettings: () -> Unit,
     onClearHistory: () -> Unit,
-    onExportBackup: () -> Unit,
-    onImportBackup: () -> Unit,
-    onCheckUpdate: () -> Unit,
-    onBack: () -> Unit
+    onCheckUpdate: () -> Unit
 ) {
     var infoDialogContent by remember { mutableStateOf<Pair<String, String>?>(null) }
     var showThemePicker by remember { mutableStateOf(false) }
-    var showHomeViewPicker by remember { mutableStateOf(false) }
+    var showStartupSourcePicker by remember { mutableStateOf(false) }
+    var showLocalViewPicker by remember { mutableStateOf(false) }
     var showDecoderPicker by remember { mutableStateOf(false) }
     var showSeekSecPicker by remember { mutableStateOf(false) }
     var showHoldSpeedPicker by remember { mutableStateOf(false) }
-    var showJellyfinPolicyPicker by remember { mutableStateOf(false) }
+    var showJellyfinModePicker by remember { mutableStateOf(false) }
     var showBitratePicker by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(PxColors.Background)
-            .statusBarsPadding()
-            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
     ) {
-        // Header identik PX-Clone SettingsScreen
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(
-                    Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Kembali",
-                    tint = PxColors.TextPrimary
-                )
-            }
-            Spacer(modifier = Modifier.width(4.dp))
-            Column {
-                Text(
-                    "Pengaturan Sistem",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = PxColors.TextPrimary
-                )
-                Text(
-                    "Dekoder MX, gestur pemutar, tema, dan cadangan",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = PxColors.TextMuted
-                )
-            }
-        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(
+            text = "SETELAN",
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold,
+            color = PxColors.TextPrimary
+        )
+        Text(
+            text = "Tema tampilan, dekoder pemutar, gestur sentuh, dan streaming",
+            fontSize = 12.sp,
+            color = PxColors.TextMuted
+        )
+        Spacer(modifier = Modifier.height(12.dp))
 
-        // Info Hint Card identik PX-Clone
-        Surface(
-            color = PxColors.Surface,
-            shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, PxColors.Border),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Info,
-                    contentDescription = null,
-                    tint = PxColors.TextSecondary,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Ketuk ikon (?) pada tiap fitur untuk melihat penjelasan teknis pemutar.",
-                    fontSize = 11.sp,
-                    color = PxColors.TextSecondary
-                )
-            }
-        }
-
-        // 1. TAMPILAN & ANTARMUKA
-        SectionLabel("Tampilan & Antarmuka")
+        // 1. TAMPILAN & PUSTAKA AWAL
+        SectionLabel("Tampilan & Pustaka")
         Surface(
             color = PxColors.Surface,
             shape = RoundedCornerShape(14.dp),
@@ -155,8 +108,8 @@ fun SettingsScreen(
                 val (themeLabel, themeDesc) = when (settings.themeMode.uppercase()) {
                     "LIGHT" -> "Terang" to "Light (#F8FAFC)"
                     "DARK" -> "Gelap" to "Dark (#0F1115)"
-                    "SYSTEM" -> "Sistem" to "Otomatis mengikuti tema HP"
-                    else -> "AMOLED" to "Hitam Pekat (#000000) hemat baterai"
+                    "SYSTEM" -> "Sistem" to "Mengikuti tema perangkat"
+                    else -> "AMOLED" to "Hitam Pekat (#000000)"
                 }
                 SettingRowItem(
                     title = "Tema Tampilan",
@@ -168,18 +121,33 @@ fun SettingsScreen(
 
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = PxColors.Divider)
 
-                val homeLabel = if (settings.defaultHomeView == "ALL_VIDEOS") "Semua Video" else "Daftar Folder"
+                val sourceBadge = when (settings.preferredSource) {
+                    MediaSourceMode.LOCAL -> "Lokal"
+                    MediaSourceMode.JELLYFIN -> "Jellyfin"
+                    MediaSourceMode.UNSET -> "Tanya Awal"
+                }
                 SettingRowItem(
-                    title = "Tampilan Awal Pustaka",
-                    subtitle = "Layar default saat membuka aplikasi (gaya MX Player)",
-                    badge = homeLabel,
+                    title = "Pustaka Saat Dibuka",
+                    subtitle = "Sumber pustaka utama ketika aplikasi dibuka",
+                    badge = sourceBadge,
                     badgeBg = PxColors.SurfaceElevated,
                     badgeFg = PxColors.TextPrimary
-                ) { showHomeViewPicker = true }
+                ) { showStartupSourcePicker = true }
+
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = PxColors.Divider)
+
+                val localViewBadge = if (settings.defaultLocalView == "ALL_VIDEOS") "Semua Video" else "Folder"
+                SettingRowItem(
+                    title = "Tampilan Pustaka Lokal",
+                    subtitle = "Kelompokkan per folder atau tampilkan semua video",
+                    badge = localViewBadge,
+                    badgeBg = PxColors.SurfaceElevated,
+                    badgeFg = PxColors.TextPrimary
+                ) { showLocalViewPicker = true }
             }
         }
 
-        // 2. DEKODER & PEMUTAR (MX ENGINE)
+        // 2. DEKODER & PEMUTAR
         SectionLabel("Dekoder & Pemutar")
         Surface(
             color = PxColors.Surface,
@@ -190,9 +158,9 @@ fun SettingsScreen(
             Column {
                 val decBadge = settings.decoderMode.name.replace("_", "+")
                 val decSub = when (settings.decoderMode) {
-                    DecoderMode.HW_PLUS -> "Akselerasi hardware + fallback ekstensi audio/video"
-                    DecoderMode.HW -> "Murni decoder hardware bawaan chipset HP"
-                    DecoderMode.SW -> "Prioritas decoder software untuk kompatibilitas"
+                    DecoderMode.HW_PLUS -> "Akselerasi hardware + fallback ekstensi"
+                    DecoderMode.HW -> "Murni decoder hardware sistem"
+                    DecoderMode.SW -> "Prioritas decoder software"
                 }
                 SettingRowItem(
                     title = "Dekoder Default",
@@ -206,38 +174,38 @@ fun SettingsScreen(
 
                 SettingToggleRowItem(
                     title = "Lanjutkan Otomatis (Resume)",
-                    subtitle = "Lanjutkan pemutaran video dari posisi terakhir ditonton",
+                    subtitle = "Lanjutkan video dari menit terakhir ditonton",
                     checked = settings.autoResume,
                     onCheckedChange = { onUpdateSettings(settings.copy(autoResume = it)) },
                     onInfoClick = {
                         infoDialogContent = "Lanjutkan Otomatis" to
-                            "Menyimpan timestamp terakhir setiap video secara otomatis sehingga saat dibuka kembali langsung melompat ke detik terakhir."
+                            "Menyimpan posisi detik terakhir setiap video baik di Lokal maupun Jellyfin."
                     }
                 )
 
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = PxColors.Divider)
 
                 SettingToggleRowItem(
-                    title = "Penguat Suara 200% (Volume Boost)",
-                    subtitle = "Izinkan geser volume kanan melebihi 100% hingga 200%",
+                    title = "Penguat Suara 200%",
+                    subtitle = "Perkeras volume sisi kanan melebihi 100% hingga 200%",
                     checked = settings.volumeBoostEnabled,
                     onCheckedChange = { onUpdateSettings(settings.copy(volumeBoostEnabled = it)) },
                     onInfoClick = {
                         infoDialogContent = "Penguat Suara 200%" to
-                            "Mengaktifkan DSP LoudnessEnhancer seperti MX Player untuk memperkeras suara film yang audionya pelan hingga 200%."
+                            "Menggunakan LoudnessEnhancer untuk meningkatkan volume audio film yang suaranya kecil hingga 200%."
                     }
                 )
 
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = PxColors.Divider)
 
                 SettingToggleRowItem(
-                    title = "Putar Latar Belakang Default",
-                    subtitle = "Tetap putar audio saat berpindah aplikasi atau layar mati",
+                    title = "Putar Audio Latar Belakang",
+                    subtitle = "Tetap putar suara saat berpindah aplikasi",
                     checked = settings.backgroundPlayDefault,
                     onCheckedChange = { onUpdateSettings(settings.copy(backgroundPlayDefault = it)) },
                     onInfoClick = {
                         infoDialogContent = "Putar Latar Belakang" to
-                            "Jika aktif, suara video tetap berjalan di latar belakang saat keluar dari aplikasi. Tetap bisa di-toggle cepat lewat ikon headphone di dalam player."
+                            "Tetap memutar audio video di latar belakang ketika aplikasi diminimalkan."
                     }
                 )
 
@@ -245,19 +213,19 @@ fun SettingsScreen(
 
                 SettingToggleRowItem(
                     title = "Otomatis Picture-in-Picture (PiP)",
-                    subtitle = "Masuk jendela kecil melayang saat menekan tombol Home",
+                    subtitle = "Kecilkan ke jendela melayang saat tekan tombol Home",
                     checked = settings.autoPip,
                     onCheckedChange = { onUpdateSettings(settings.copy(autoPip = it)) },
                     onInfoClick = {
                         infoDialogContent = "Otomatis PiP" to
-                            "Saat video sedang berputar dan kamu menekan tombol Home, video otomatis mengecil menjadi jendela melayang di atas layar HP."
+                            "Memasuki mode layar melayang secara otomatis saat keluar ke layar utama ketika video sedang berputar."
                     }
                 )
             }
         }
 
-        // 3. GESTUR & KONTROL SENTUH (MX STYLE)
-        SectionLabel("Gestur & Kontrol Sentuh")
+        // 3. GESTUR SENTUH PEMUTAR
+        SectionLabel("Gestur Sentuh Pemutar")
         Surface(
             color = PxColors.Surface,
             shape = RoundedCornerShape(14.dp),
@@ -266,7 +234,7 @@ fun SettingsScreen(
         ) {
             Column {
                 SettingRowItem(
-                    title = "Durasi Lompatan Ketuk Ganda",
+                    title = "Lompatan Ketuk Ganda",
                     subtitle = "Ketuk 2x sisi kiri/kanan layar untuk mundur/maju",
                     badge = "${settings.doubleTapSeekSec} dtk",
                     badgeBg = PxColors.SurfaceElevated,
@@ -276,8 +244,8 @@ fun SettingsScreen(
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = PxColors.Divider)
 
                 SettingRowItem(
-                    title = "Kecepatan Tekan & Tahan",
-                    subtitle = "Tahan jari di layar untuk mempercepat pemutaran sementara",
+                    title = "Kecepatan Ketuk & Tahan",
+                    subtitle = "Tahan jari di layar untuk mempercepat sementara",
                     badge = "${settings.longPressSpeed}x",
                     badgeBg = PxColors.SurfaceElevated,
                     badgeFg = PxColors.TextPrimary
@@ -287,45 +255,45 @@ fun SettingsScreen(
 
                 SettingToggleRowItem(
                     title = "Geser Horizontal untuk Seek",
-                    subtitle = "Usap kiri/kanan di video untuk menggeser posisi waktu",
+                    subtitle = "Usap kiri/kanan di layar untuk menggeser waktu video",
                     checked = settings.swipeSeekEnabled,
                     onCheckedChange = { onUpdateSettings(settings.copy(swipeSeekEnabled = it)) },
                     onInfoClick = {
                         infoDialogContent = "Geser Horizontal (Swipe Seek)" to
-                            "Gestur khas MX Player: usap jari ke kiri atau kanan di area video untuk mencari adegan secara presisi lengkap dengan indikator waktu besar di tengah layar."
+                            "Usap jari secara horizontal pada video untuk mencari adegan secara cepat dan presisi."
                     }
                 )
 
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = PxColors.Divider)
 
                 SettingToggleRowItem(
-                    title = "Cubit untuk Zoom & Geser (Pinch Zoom)",
-                    subtitle = "Cubit 2 jari di layar pemutar untuk zoom 50% – 250%",
+                    title = "Cubit 2 Jari untuk Zoom",
+                    subtitle = "Perbesar atau perkecil video dari 50% hingga 250%",
                     checked = settings.pinchZoomEnabled,
                     onCheckedChange = { onUpdateSettings(settings.copy(pinchZoomEnabled = it)) },
                     onInfoClick = {
                         infoDialogContent = "Cubit untuk Zoom" to
-                            "Gunakan dua jari untuk memperbesar atau memperkecil tampilan video secara bebas dari 50% hingga 250%."
+                            "Gunakan dua jari untuk memperbesar video dan satu jari untuk menggeser area yang diperbesar."
                     }
                 )
 
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = PxColors.Divider)
 
                 SettingToggleRowItem(
-                    title = "Ingat Kecerahan Layar Pemutar",
-                    subtitle = "Simpan level brightness terakhir khusus untuk jendela video",
+                    title = "Ingat Kecerahan Layar",
+                    subtitle = "Simpan level brightness terakhir khusus jendela pemutar",
                     checked = settings.rememberBrightness,
                     onCheckedChange = { onUpdateSettings(settings.copy(rememberBrightness = it)) },
                     onInfoClick = {
                         infoDialogContent = "Ingat Kecerahan" to
-                            "Menyimpan kecerahan layar yang diatur lewat usapan sisi kiri agar tetap sama saat memutar video berikutnya."
+                            "Menjaga tingkat kecerahan jendela pemutar tetap konsisten pada video berikutnya."
                     }
                 )
             }
         }
 
-        // 4. JELLYFIN & JARINGAN
-        SectionLabel("Jellyfin & Streaming")
+        // 4. JELLYFIN STREAMING
+        SectionLabel("Jellyfin Streaming")
         Surface(
             color = PxColors.Surface,
             shape = RoundedCornerShape(14.dp),
@@ -333,29 +301,27 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column {
-                val jfLabel = when (settings.jellyfinPolicy) {
-                    JellyfinPolicyMode.DIRECT_PLAY_ONLY -> "Direct Play"
-                    JellyfinPolicyMode.SMART_AUTO -> "Smart Auto"
-                    JellyfinPolicyMode.FORCE_TRANSCODE -> "Transcode"
+                val jfBadge = when (settings.jellyfinStreamMode) {
+                    JellyfinStreamMode.DIRECT_PLAY -> "Direct Play"
+                    JellyfinStreamMode.SMART_AUTO -> "Auto"
+                    JellyfinStreamMode.TRANSCODE -> "Transcode"
                 }
-                val jfBadgeBg = if (settings.jellyfinPolicy == JellyfinPolicyMode.FORCE_TRANSCODE) {
+                val jfBg = if (settings.jellyfinStreamMode == JellyfinStreamMode.TRANSCODE) {
                     PxColors.TranscodeAmber
-                } else {
-                    PxColors.DirectPlayGreen
-                }
+                } else PxColors.DirectPlayGreen
                 SettingRowItem(
-                    title = "Kebijakan Pemutaran Jellyfin",
-                    subtitle = "Kontrol Direct Play tanpa transcode vs Force Transcode",
-                    badge = jfLabel,
-                    badgeBg = jfBadgeBg,
+                    title = "Mode Streaming Default",
+                    subtitle = "Tetap bisa diganti per-film atau di dalam pemutar",
+                    badge = jfBadge,
+                    badgeBg = jfBg,
                     badgeFg = Color.Black
-                ) { showJellyfinPolicyPicker = true }
+                ) { showJellyfinModePicker = true }
 
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = PxColors.Divider)
 
                 SettingRowItem(
-                    title = "Batas Bitrate Transcode",
-                    subtitle = "Batas kualitas maksimum saat mode Transcode aktif",
+                    title = "Kualitas Transcode Default",
+                    subtitle = "Digunakan saat mode Transcode dipilih",
                     badge = "${settings.transcodeMaxBitrateMbps} Mbps",
                     badgeBg = PxColors.SurfaceElevated,
                     badgeFg = PxColors.TextPrimary
@@ -363,44 +329,7 @@ fun SettingsScreen(
             }
         }
 
-        // 5. CADANGAN & DATA (.pxplayer)
-        SectionLabel("Cadangan & Data")
-        Surface(
-            color = PxColors.Surface,
-            shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(1.dp, PxColors.Border),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column {
-                SettingRowItem(
-                    title = "Ekspor Cadangan Setelan",
-                    subtitle = "Simpan preferensi & riwayat ke berkas .pxplayer",
-                    badge = "Cadangkan",
-                    badgeBg = PxColors.SurfaceElevated,
-                    badgeFg = PxColors.TextPrimary
-                ) { onExportBackup() }
-
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = PxColors.Divider)
-
-                SettingRowItem(
-                    title = "Pulihkan dari Cadangan",
-                    subtitle = "Impor berkas .pxplayer yang pernah disimpan",
-                    badge = "Pulihkan",
-                    badgeBg = PxColors.SurfaceElevated,
-                    badgeFg = PxColors.TextPrimary
-                ) { onImportBackup() }
-
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = PxColors.Divider)
-
-                SettingNavRowItem(
-                    title = "Bersihkan Riwayat Tontonan",
-                    subtitle = "$historyCount item riwayat resume & URL tersimpan",
-                    onClick = onClearHistory
-                )
-            }
-        }
-
-        // 6. INFORMASI & PEMELIHARAAN
+        // 5. PEMELIHARAAN & PEMBARUAN
         SectionLabel("Informasi & Pemeliharaan")
         Surface(
             color = PxColors.Surface,
@@ -421,9 +350,17 @@ fun SettingsScreen(
 
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = PxColors.Divider)
 
+                SettingNavRowItem(
+                    title = "Bersihkan Riwayat Lokal",
+                    subtitle = "$historyCount riwayat posisi tontonan tersimpan",
+                    onClick = onClearHistory
+                )
+
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = PxColors.Divider)
+
                 SettingRowItem(
-                    title = "Kembalikan ke Default",
-                    subtitle = "Reset seluruh preferensi pemutar ke bawaan awal",
+                    title = "Kembalikan Setelan Awal",
+                    subtitle = "Reset preferensi pemutar tanpa menghapus akun server",
                     badge = "Reset",
                     badgeBg = PxColors.SurfaceElevated,
                     badgeFg = PxColors.Destructive
@@ -433,7 +370,7 @@ fun SettingsScreen(
 
         Spacer(modifier = Modifier.height(18.dp))
         Text(
-            text = "PX-Player v${BuildConfig.VERSION_NAME} • MIT Open Source • pratamax00/px-player",
+            text = "PX-Player v${BuildConfig.VERSION_NAME} • MIT Open Source",
             fontSize = 11.sp,
             color = PxColors.TextMuted,
             modifier = Modifier
@@ -442,7 +379,6 @@ fun SettingsScreen(
         )
     }
 
-    // Dialog Info (?)
     infoDialogContent?.let { (title, message) ->
         Dialog(onDismissRequest = { infoDialogContent = null }) {
             Surface(
@@ -459,17 +395,13 @@ fun SettingsScreen(
                         onClick = { infoDialogContent = null },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = PxColors.Primary,
-                            contentColor = PxColors.OnPrimary
-                        )
-                    ) { Text("Mengerti", fontWeight = FontWeight.SemiBold) }
+                        colors = ButtonDefaults.buttonColors(containerColor = PxColors.Primary, contentColor = PxColors.OnPrimary)
+                    ) { Text("Tutup", fontWeight = FontWeight.SemiBold) }
                 }
             }
         }
     }
 
-    // Picker Tema Tampilan (identik PX-Clone)
     if (showThemePicker) {
         OptionPickerDialog(
             title = "Pilih Tema Tampilan",
@@ -477,7 +409,7 @@ fun SettingsScreen(
                 PickerOption("AMOLED", "AMOLED", "#000000 • Hitam Pekat OLED", swatchColor = Color(0xFF000000)),
                 PickerOption("DARK", "Gelap (Dark)", "#0F1115 • Abu Gelap Lembut", swatchColor = Color(0xFF181B22)),
                 PickerOption("LIGHT", "Terang (Light)", "#F8FAFC • Bersih & Cerah", swatchColor = Color(0xFFF8FAFC)),
-                PickerOption("SYSTEM", "Sistem (Auto)", "Ikuti pengaturan mode gelap HP", badgeText = "A")
+                PickerOption("SYSTEM", "Sistem (Auto)", "Ikuti mode gelap perangkat", badgeText = "A")
             ),
             selectedKey = settings.themeMode,
             onDismiss = { showThemePicker = false },
@@ -488,18 +420,36 @@ fun SettingsScreen(
         )
     }
 
-    if (showHomeViewPicker) {
+    if (showStartupSourcePicker) {
         OptionPickerDialog(
-            title = "Tampilan Awal Pustaka",
+            title = "Pustaka Saat Dibuka",
             options = listOf(
-                PickerOption("FOLDERS", "Daftar Folder (Gaya MX Player)", "Kelompokkan video berdasarkan folder penyimpanan", badgeText = "FD"),
-                PickerOption("ALL_VIDEOS", "Semua Video", "Tampilkan seluruh berkas video secara langsung", badgeText = "ALL")
+                PickerOption("LOCAL", "Penyimpanan Lokal", "Langsung buka daftar folder video di HP", badgeText = "HP"),
+                PickerOption("JELLYFIN", "Jellyfin Server", "Langsung buka pustaka server Jellyfin", badgeText = "JF"),
+                PickerOption("UNSET", "Tampilkan Pilihan di Awal", "Tampilkan layar pilih Lokal atau Jellyfin", badgeText = "?")
             ),
-            selectedKey = settings.defaultHomeView,
-            onDismiss = { showHomeViewPicker = false },
+            selectedKey = settings.preferredSource.name,
+            onDismiss = { showStartupSourcePicker = false },
             onSelect = { key ->
-                onUpdateSettings(settings.copy(defaultHomeView = key))
-                showHomeViewPicker = false
+                val mode = runCatching { MediaSourceMode.valueOf(key) }.getOrDefault(MediaSourceMode.LOCAL)
+                onUpdateSettings(settings.copy(preferredSource = mode))
+                showStartupSourcePicker = false
+            }
+        )
+    }
+
+    if (showLocalViewPicker) {
+        OptionPickerDialog(
+            title = "Tampilan Pustaka Lokal",
+            options = listOf(
+                PickerOption("FOLDERS", "Daftar Folder (MX Style)", "Kelompokkan video berdasarkan folder", badgeText = "FD"),
+                PickerOption("ALL_VIDEOS", "Semua Video", "Tampilkan seluruh berkas video langsung", badgeText = "ALL")
+            ),
+            selectedKey = settings.defaultLocalView,
+            onDismiss = { showLocalViewPicker = false },
+            onSelect = { key ->
+                onUpdateSettings(settings.copy(defaultLocalView = key))
+                showLocalViewPicker = false
             }
         )
     }
@@ -508,9 +458,9 @@ fun SettingsScreen(
         OptionPickerDialog(
             title = "Pilih Dekoder Default",
             options = listOf(
-                PickerOption("HW_PLUS", "HW+ (Direkomendasikan)", "Hardware decoder + ekstensi fallback codec tambahan", badgeText = "HW+"),
-                PickerOption("HW", "HW (Hardware)", "Hanya gunakan MediaCodec hardware bawaan perangkat", badgeText = "HW"),
-                PickerOption("SW", "SW (Software)", "Prioritaskan software renderer untuk kompatibilitas", badgeText = "SW")
+                PickerOption("HW_PLUS", "HW+ (Direkomendasikan)", "Hardware decoder + ekstensi fallback", badgeText = "HW+"),
+                PickerOption("HW", "HW (Hardware)", "Murni decoder hardware bawaan HP", badgeText = "HW"),
+                PickerOption("SW", "SW (Software)", "Prioritas software renderer", badgeText = "SW")
             ),
             selectedKey = settings.decoderMode.name,
             onDismiss = { showDecoderPicker = false },
@@ -526,7 +476,7 @@ fun SettingsScreen(
         OptionPickerDialog(
             title = "Lompatan Ketuk Ganda",
             options = listOf(5, 10, 15, 30).map { sec ->
-                PickerOption(sec.toString(), "$sec Detik", "Maju/mundur $sec detik saat ketuk 2x", badgeText = "${sec}s")
+                PickerOption(sec.toString(), "$sec Detik", "Lompat $sec detik saat ketuk 2x", badgeText = "${sec}s")
             },
             selectedKey = settings.doubleTapSeekSec.toString(),
             onDismiss = { showSeekSecPicker = false },
@@ -539,11 +489,11 @@ fun SettingsScreen(
 
     if (showHoldSpeedPicker) {
         OptionPickerDialog(
-            title = "Kecepatan Tekan & Tahan",
+            title = "Kecepatan Ketuk & Tahan",
             options = listOf(
-                PickerOption("1.5", "1.5x Cepat", "Percepat 1.5x selama jari menahan layar", badgeText = "1.5"),
-                PickerOption("2.0", "2.0x Cepat (Standar)", "Percepat 2.0x selama jari menahan layar", badgeText = "2x"),
-                PickerOption("3.0", "3.0x Ekstra Cepat", "Percepat 3.0x selama jari menahan layar", badgeText = "3x")
+                PickerOption("1.5", "1.5x Cepat", "Percepat 1.5x selama jari ditahan", badgeText = "1.5"),
+                PickerOption("2.0", "2.0x Cepat", "Percepat 2.0x selama jari ditahan", badgeText = "2x"),
+                PickerOption("3.0", "3.0x Ekstra Cepat", "Percepat 3.0x selama jari ditahan", badgeText = "3x")
             ),
             selectedKey = settings.longPressSpeed.toString(),
             onDismiss = { showHoldSpeedPicker = false },
@@ -554,33 +504,32 @@ fun SettingsScreen(
         )
     }
 
-    if (showJellyfinPolicyPicker) {
+    if (showJellyfinModePicker) {
         OptionPickerDialog(
-            title = "Kebijakan Pemutaran Jellyfin",
+            title = "Mode Streaming Jellyfin",
             options = listOf(
-                PickerOption("DIRECT_PLAY_ONLY", "Direct Play Only", "Tanpa transcode sama sekali (0% beban CPU server)", swatchColor = Color(0xFF22C55E)),
-                PickerOption("SMART_AUTO", "Smart Auto", "Direct Play jika didukung, otomatis remux/transcode bila perlu", badgeText = "A"),
-                PickerOption("FORCE_TRANSCODE", "Force Transcode", "Paksa server encode ulang sesuai batas bitrate", swatchColor = Color(0xFFF59E0B))
+                PickerOption("DIRECT_PLAY", "Direct Play (Tanpa Transcode)", "Putar berkas asli server secara langsung", swatchColor = Color(0xFF22C55E)),
+                PickerOption("SMART_AUTO", "Auto Pintar", "Direct Play bila didukung, fallback transcode otomatis", badgeText = "A"),
+                PickerOption("TRANSCODE", "Transcode", "Encode ulang video sesuai kualitas bitrate", swatchColor = Color(0xFFF59E0B))
             ),
-            selectedKey = settings.jellyfinPolicy.name,
-            onDismiss = { showJellyfinPolicyPicker = false },
+            selectedKey = settings.jellyfinStreamMode.name,
+            onDismiss = { showJellyfinModePicker = false },
             onSelect = { key ->
-                val mode = runCatching { JellyfinPolicyMode.valueOf(key) }.getOrDefault(JellyfinPolicyMode.DIRECT_PLAY_ONLY)
-                onUpdateSettings(settings.copy(jellyfinPolicy = mode))
-                showJellyfinPolicyPicker = false
+                val mode = runCatching { JellyfinStreamMode.valueOf(key) }.getOrDefault(JellyfinStreamMode.DIRECT_PLAY)
+                onUpdateSettings(settings.copy(jellyfinStreamMode = mode))
+                showJellyfinModePicker = false
             }
         )
     }
 
     if (showBitratePicker) {
         OptionPickerDialog(
-            title = "Batas Bitrate Transcode",
+            title = "Kualitas Transcode Default",
             options = listOf(
-                PickerOption("2", "2 Mbps (480p / Hemat Data)", "Cocok untuk sinyal seluler lemah", badgeText = "2M"),
-                PickerOption("4", "4 Mbps (720p HD)", "Seimbang antara kualitas dan kuota", badgeText = "4M"),
-                PickerOption("8", "8 Mbps (1080p Full HD)", "Rekomendasi kualitas tinggi", badgeText = "8M"),
-                PickerOption("20", "20 Mbps (1080p High / 4K)", "Untuk jaringan Wi-Fi cepat", badgeText = "20M"),
-                PickerOption("60", "60 Mbps (Mendekati Asli)", "Kualitas maksimum jaringan LAN", badgeText = "60M")
+                PickerOption("20", "1080p • 20 Mbps (Tinggi)", "Kualitas tinggi untuk Wi-Fi cepat", badgeText = "20M"),
+                PickerOption("8", "1080p • 8 Mbps (Standar)", "Rekomendasi kualitas & kelancaran", badgeText = "8M"),
+                PickerOption("4", "720p • 4 Mbps (Hemat)", "Seimbang untuk jaringan menengah", badgeText = "4M"),
+                PickerOption("2", "480p • 2 Mbps (Seluler)", "Hemat data untuk sinyal lemah", badgeText = "2M")
             ),
             selectedKey = settings.transcodeMaxBitrateMbps.toString(),
             onDismiss = { showBitratePicker = false },
@@ -616,7 +565,7 @@ private fun SettingRowItem(
         Spacer(modifier = Modifier.width(12.dp))
         Box(
             modifier = Modifier
-                .defaultMinSize(minWidth = 84.dp)
+                .defaultMinSize(minWidth = 82.dp)
                 .height(30.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .background(badgeBg)
@@ -778,12 +727,7 @@ private fun OptionPickerDialog(
                                 ) {
                                     if (selected) {
                                         Box(contentAlignment = Alignment.Center) {
-                                            Text(
-                                                text = "✓",
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = PxColors.OnPrimary
-                                            )
+                                            Text("✓", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PxColors.OnPrimary)
                                         }
                                     }
                                 }

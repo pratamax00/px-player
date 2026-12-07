@@ -2,6 +2,13 @@
 
 Semua perubahan penting pada proyek ini dicatat dalam berkas ini.
 
+## [v0.3.0] — 2026-12-07
+
+- **Pemilih Sumber Pustaka Awal & Navigasi 3 Tab Simetris (`Lokal | Jellyfin | Setelan`):** Saat pertama kali dibuka (atau ketika mode *Tanya Awal* dipilih di Setelan), pengguna dapat langsung memilih antara **Penyimpanan Lokal** atau **Server Jellyfin**. Masing-masing sumber memiliki halaman dan daftar pustakanya sendiri yang terpisah rapi tanpa dicampur.
+- **Pustaka Server Jellyfin Native Lengkap (`JellyfinApiClient` + `JellyfinLibraryScreen`):** Mendukung login akun asli (`/Users/AuthenticateByName`), multi-server switcher, kategori pustaka asli server (`/Users/{id}/Views`), baris *Lanjutkan Menonton* (`/Items/Resume`), grid poster 3 kolom, halaman detail Film (pilih trek Audio/Subtitle & mode **Direct Play** tanpa beban transcode vs **Transcode HLS 20M/8M/4M/2M**), halaman Serial TV/Anime (*Seasons → Episodes* + playlist episode beruntun), penggantian mode `DIRECT PLAY ↔ TRANSCODE` langsung dari OSD Player, serta sinkronisasi progress tontonan balik ke server Jellyfin.
+- **Perbaikan Total Gesture Swipe di Video Player (`awaitEachGesture` Terpadu):** Memperbaiki bug gesture swipe yang sebelumnya tertahan oleh detector pinch-zoom 2 jari. Kini 1 jari terkunci presisi berdasarkan sumbu gerak (**geser horizontal untuk seek**, **geser vertikal kiri untuk kecerahan**, **geser vertikal kanan untuk volume hingga Boost 200%**), sementara **cubit 2 jari untuk zoom**, **ketuk ganda seek**, dan **ketuk tahan `2.0x`** tetap berjalan mulus bersamaan.
+- **Pembersihan UI Menyeluruh & Penghapusan Fitur Backup/Restore:** Menghapus seluruh fitur ekspor/impor cadangan `.pxplayer` dari aplikasi dan Setelan, mengganti tombol resume melayang yang menumpuk di kanan bawah menjadi kartu *Lanjutkan Menonton* in-flow yang rapi di bagian atas daftar lokal, serta mempertahankan tema `AMOLED #000000` dan `FloatingUpdateBanner` identik ekosistem PX.
+
 ## [v0.2.0] — 2026-12-07
 
 - **Rombak Total Browser Pustaka ala MX Player (Folder-First):** Navigasi berbasis daftar folder dengan preview thumbnail, badge video `BARU`, masuk ke isi folder dengan `BackHandler`, pengurutan (*Terbaru / Nama / Ukuran / Durasi*), mode List & Grid, menu opsi `⋮` (*Putar dari Awal, Pilih Dekoder HW+/SW, Putar Latar Belakang, Properti Media*), serta tombol melayang **▶ Lanjutkan** di kanan bawah.

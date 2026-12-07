@@ -19,10 +19,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -64,6 +65,7 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -84,6 +86,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -94,6 +97,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -106,15 +112,22 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.pratamax.pxplayer.core.jellyfin.JellyfinApiClient
 import com.pratamax.pxplayer.core.player.Media3Engine
 import com.pratamax.pxplayer.core.player.PlayableMedia
 import com.pratamax.pxplayer.core.storage.AspectRatioMode
 import com.pratamax.pxplayer.core.storage.DecoderMode
+import com.pratamax.pxplayer.core.storage.JellyfinServerAccount
+import com.pratamax.pxplayer.core.storage.JellyfinStreamMode
 import com.pratamax.pxplayer.core.storage.PxPlayerSettings
 import com.pratamax.pxplayer.core.storage.WatchHistoryEntry
 import com.pratamax.pxplayer.ui.theme.PxColors
 import com.pratamax.pxplayer.ui.theme.PxPlayerTheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 @OptIn(UnstableApi::class)
@@ -130,12 +143,23 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_PLAYLIST_URIS = "extra_playlist_uris"
         const val EXTRA_PLAYLIST_TITLES = "extra_playlist_titles"
         const val EXTRA_PLAYLIST_KEYS = "extra_playlist_keys"
+        const val EXTRA_PLAYLIST_JELLYFIN_IDS = "extra_playlist_jellyfin_ids"
         const val EXTRA_PLAYLIST_INDEX = "extra_playlist_index"
+        const val EXTRA_JELLYFIN_ITEM_ID = "extra_jellyfin_item_id"
+        const val EXTRA_JELLYFIN_MEDIA_SOURCE_ID = "extra_jellyfin_media_source_id"
+        const val EXTRA_JELLYFIN_PLAY_SESSION_ID = "extra_jellyfin_play_session_id"
+        const val EXTRA_JELLYFIN_BADGE = "extra_jellyfin_badge"
     }
 
     private lateinit var engine: Media3Engine
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var bgPlayEnabled = false
     private var autoPipAllowed = true
+
+    private var activeJellyfinAccount: JellyfinServerAccount? = null
+    private var currentJellyfinItemId: String = ""
+    private var currentJellyfinMediaSourceId: String = ""
+    private var currentJellyfinSessionId: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -143,7 +167,9 @@ class PlayerActivity : ComponentActivity() {
         hideSystemBars()
 
         val app = application as PxPlayerApplication
-        val settings = app.store.load().settings
+        val snapshot = app.store.load()
+        val settings = snapshot.settings
+        activeJellyfinAccount = snapshot.activeJellyfinAccount
         autoPipAllowed = settings.autoPip
         bgPlayEnabled = intent.getBooleanExtra(EXTRA_FORCE_BG_PLAY, false) || settings.backgroundPlayDefault
 
@@ -167,9 +193,15 @@ class PlayerActivity : ComponentActivity() {
             ?.let { runCatching { DecoderMode.valueOf(it) }.getOrNull() }
             ?: settings.decoderMode
 
+        currentJellyfinItemId = intent.getStringExtra(EXTRA_JELLYFIN_ITEM_ID).orEmpty()
+        currentJellyfinMediaSourceId = intent.getStringExtra(EXTRA_JELLYFIN_MEDIA_SOURCE_ID).orEmpty()
+        currentJellyfinSessionId = intent.getStringExtra(EXTRA_JELLYFIN_PLAY_SESSION_ID).orEmpty()
+        val initialBadge = intent.getStringExtra(EXTRA_JELLYFIN_BADGE)?.takeIf { it.isNotBlank() } ?: sourceType
+
         val playlistUris = intent.getStringArrayListExtra(EXTRA_PLAYLIST_URIS)?.toList().orEmpty()
         val playlistTitles = intent.getStringArrayListExtra(EXTRA_PLAYLIST_TITLES)?.toList().orEmpty()
         val playlistKeys = intent.getStringArrayListExtra(EXTRA_PLAYLIST_KEYS)?.toList().orEmpty()
+        val playlistJfIds = intent.getStringArrayListExtra(EXTRA_PLAYLIST_JELLYFIN_IDS)?.toList().orEmpty()
         val startIndex = intent.getIntExtra(EXTRA_PLAYLIST_INDEX, 0)
 
         engine.load(
@@ -179,10 +211,12 @@ class PlayerActivity : ComponentActivity() {
                 uri = initialUri,
                 sourceType = sourceType,
                 startPositionMs = startPos,
-                playbackBadge = sourceType
+                playbackBadge = initialBadge
             ),
             initialDecoder
         )
+
+        reportJellyfinEvent("start", startPos, isPaused = false)
 
         val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val initialSysVol = run {
@@ -196,34 +230,74 @@ class PlayerActivity : ComponentActivity() {
 
         setContent {
             PxPlayerTheme(themeMode = "AMOLED") {
+                val uiScope = rememberCoroutineScope()
                 var currentPlaylistIdx by remember { mutableIntStateOf(startIndex) }
+                var activeJfItemId by remember { mutableStateOf(currentJellyfinItemId) }
+                var isSwitchingStream by remember { mutableStateOf(false) }
 
                 fun playAtIndex(newIdx: Int) {
                     if (newIdx !in playlistUris.indices) return
-                    saveCurrentProgress()
+                    saveCurrentProgress(reportStopToJellyfin = true)
                     currentPlaylistIdx = newIdx
-                    val nextUri = Uri.parse(playlistUris[newIdx])
-                    val nextTitle = playlistTitles.getOrElse(newIdx) { nextUri.lastPathSegment ?: "Video" }
-                    val nextKey = playlistKeys.getOrElse(newIdx) { "uri:${nextUri.toString().hashCode()}" }
+                    val nextTitle = playlistTitles.getOrElse(newIdx) { "Episode ${newIdx + 1}" }
+                    val nextKey = playlistKeys.getOrElse(newIdx) { "idx:$newIdx" }
+                    val nextJfId = playlistJfIds.getOrElse(newIdx) { "" }
+                    activeJfItemId = nextJfId
+                    currentJellyfinItemId = nextJfId
+
                     val resumePos = if (settings.autoResume) {
                         app.store.load().history.firstOrNull { it.mediaKey == nextKey }?.positionMs ?: 0L
                     } else 0L
-                    engine.load(
-                        PlayableMedia(
-                            mediaKey = nextKey,
-                            title = nextTitle,
-                            uri = nextUri,
-                            sourceType = sourceType,
-                            startPositionMs = resumePos,
-                            playbackBadge = sourceType
-                        ),
-                        engine.state.value.decoderMode
-                    )
+
+                    val jfAcc = activeJellyfinAccount
+                    if (nextJfId.isNotBlank() && jfAcc != null) {
+                        uiScope.launch {
+                            isSwitchingStream = true
+                            val curSettings = app.store.load().settings
+                            JellyfinApiClient.resolvePlaybackStream(
+                                account = jfAcc,
+                                itemId = nextJfId,
+                                mode = curSettings.jellyfinStreamMode,
+                                maxBitrateMbps = curSettings.transcodeMaxBitrateMbps
+                            ).onSuccess { resolved ->
+                                currentJellyfinMediaSourceId = resolved.mediaSourceId
+                                currentJellyfinSessionId = resolved.playSessionId
+                                engine.load(
+                                    PlayableMedia(
+                                        mediaKey = nextKey,
+                                        title = nextTitle,
+                                        uri = Uri.parse(resolved.streamUrl),
+                                        sourceType = "JELLYFIN",
+                                        startPositionMs = resumePos,
+                                        playbackBadge = resolved.badgeLabel
+                                    ),
+                                    engine.state.value.decoderMode
+                                )
+                                reportJellyfinEvent("start", resumePos, isPaused = false)
+                            }
+                            isSwitchingStream = false
+                        }
+                    } else {
+                        val nextUri = Uri.parse(playlistUris[newIdx])
+                        engine.load(
+                            PlayableMedia(
+                                mediaKey = nextKey,
+                                title = nextTitle,
+                                uri = nextUri,
+                                sourceType = sourceType,
+                                startPositionMs = resumePos,
+                                playbackBadge = sourceType
+                            ),
+                            engine.state.value.decoderMode
+                        )
+                    }
                 }
 
                 MxPlayerWindow(
                     engine = engine,
                     settings = settings,
+                    isJellyfinMedia = activeJfItemId.isNotBlank() && activeJellyfinAccount != null,
+                    isSwitchingStream = isSwitchingStream,
                     initialBrightness = initialBright,
                     initialVolumePercent = initialSysVol,
                     initialBgPlay = bgPlayEnabled,
@@ -232,6 +306,41 @@ class PlayerActivity : ComponentActivity() {
                     onPrev = { playAtIndex(currentPlaylistIdx - 1) },
                     onNext = { playAtIndex(currentPlaylistIdx + 1) },
                     onBack = { finish() },
+                    onSwitchJellyfinMode = { newMode, bitrateMbps ->
+                        val jfAcc = activeJellyfinAccount ?: return@MxPlayerWindow
+                        if (activeJfItemId.isBlank()) return@MxPlayerWindow
+                        val curMedia = engine.state.value.media ?: return@MxPlayerWindow
+                        val curPos = engine.state.value.positionMs
+                        val curSpeed = engine.state.value.playbackSpeed
+                        app.store.updateSettings {
+                            it.copy(jellyfinStreamMode = newMode, transcodeMaxBitrateMbps = bitrateMbps)
+                        }
+                        uiScope.launch {
+                            isSwitchingStream = true
+                            JellyfinApiClient.resolvePlaybackStream(
+                                account = jfAcc,
+                                itemId = activeJfItemId,
+                                mode = newMode,
+                                maxBitrateMbps = bitrateMbps
+                            ).onSuccess { resolved ->
+                                currentJellyfinMediaSourceId = resolved.mediaSourceId
+                                currentJellyfinSessionId = resolved.playSessionId
+                                engine.load(
+                                    curMedia.copy(
+                                        uri = Uri.parse(resolved.streamUrl),
+                                        startPositionMs = curPos,
+                                        playbackBadge = resolved.badgeLabel
+                                    ),
+                                    engine.state.value.decoderMode
+                                )
+                                engine.setSpeed(curSpeed)
+                            }
+                            isSwitchingStream = false
+                        }
+                    },
+                    onPeriodicJellyfinPing = { posMs, paused ->
+                        reportJellyfinEvent("progress", posMs, paused)
+                    },
                     onToggleOrientation = {
                         requestedOrientation = if (requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) {
                             ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
@@ -269,21 +378,42 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
-        saveCurrentProgress()
+        saveCurrentProgress(reportStopToJellyfin = false)
         if (!bgPlayEnabled && !isInPictureInPictureMode) {
             engine.pause()
         }
     }
 
     override fun onDestroy() {
-        saveCurrentProgress()
+        saveCurrentProgress(reportStopToJellyfin = true)
         engine.release()
         super.onDestroy()
     }
 
-    private fun saveCurrentProgress() {
+    private fun reportJellyfinEvent(eventType: String, posMs: Long, isPaused: Boolean) {
+        val acc = activeJellyfinAccount ?: return
+        val itemId = currentJellyfinItemId.takeIf { it.isNotBlank() } ?: return
+        val msId = currentJellyfinMediaSourceId
+        val sessId = currentJellyfinSessionId
+        ioScope.launch {
+            JellyfinApiClient.reportPlaybackProgress(
+                account = acc,
+                itemId = itemId,
+                mediaSourceId = msId,
+                playSessionId = sessId,
+                positionMs = posMs,
+                isPaused = isPaused,
+                eventType = eventType
+            )
+        }
+    }
+
+    private fun saveCurrentProgress(reportStopToJellyfin: Boolean) {
         val state = engine.state.value
         val media = state.media ?: return
+        if (reportStopToJellyfin) {
+            reportJellyfinEvent("stop", state.positionMs, isPaused = true)
+        }
         if (state.positionMs > 2_000L && state.durationMs > 0L) {
             val app = application as PxPlayerApplication
             app.store.upsertHistory(
@@ -294,6 +424,7 @@ class PlayerActivity : ComponentActivity() {
                     sourceType = media.sourceType,
                     positionMs = state.positionMs,
                     durationMs = state.durationMs,
+                    jellyfinItemId = currentJellyfinItemId,
                     lastEngine = state.decoderMode.name.replace("_", "+")
                 )
             )
@@ -325,12 +456,15 @@ class PlayerActivity : ComponentActivity() {
 }
 
 private enum class ActiveGestureHud { NONE, BRIGHTNESS, VOLUME }
+private enum class GestureAxis { UNDETERMINED, HORIZONTAL, VERTICAL_LEFT, VERTICAL_RIGHT, PINCH_ZOOM, PAN_ZOOMED }
 
 @OptIn(UnstableApi::class)
 @Composable
 private fun MxPlayerWindow(
     engine: Media3Engine,
     settings: PxPlayerSettings,
+    isJellyfinMedia: Boolean,
+    isSwitchingStream: Boolean,
     initialBrightness: Float,
     initialVolumePercent: Float,
     initialBgPlay: Boolean,
@@ -339,6 +473,8 @@ private fun MxPlayerWindow(
     onPrev: () -> Unit,
     onNext: () -> Unit,
     onBack: () -> Unit,
+    onSwitchJellyfinMode: (JellyfinStreamMode, Int) -> Unit,
+    onPeriodicJellyfinPing: (Long, Boolean) -> Unit,
     onToggleOrientation: () -> Unit,
     onToggleBgPlay: (Boolean) -> Unit,
     onEnterPip: () -> Unit,
@@ -356,43 +492,48 @@ private fun MxPlayerWindow(
     var brightness by remember { mutableFloatStateOf(initialBrightness) }
     var volumePercent by remember { mutableFloatStateOf(initialVolumePercent) }
 
-    // Gesture & Center Feedback States (MX Player authentic overlays)
+    // Transient Overlays
     var activeHud by remember { mutableStateOf(ActiveGestureHud.NONE) }
     var centerToastText by remember { mutableStateOf<String?>(null) }
     var isHoldSpeedActive by remember { mutableStateOf(false) }
     var normalSpeedBeforeHold by remember { mutableFloatStateOf(1.0f) }
 
-    // Horizontal Swipe Scrubbing Seek State
+    // Horizontal Swipe Seek
     var isSwipeSeeking by remember { mutableStateOf(false) }
     var swipeSeekStartMs by remember { mutableLongStateOf(0L) }
     var swipeSeekTargetMs by remember { mutableLongStateOf(0L) }
 
-    // Pinch-to-Zoom & Pan State
+    // Pinch Zoom & Pan
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
 
     // Modal Dialogs
     var showDecoderDialog by remember { mutableStateOf(false) }
+    var showJellyfinStreamDialog by remember { mutableStateOf(false) }
     var showAudioDialog by remember { mutableStateOf(false) }
     var showSubtitleDialog by remember { mutableStateOf(false) }
     var showMoreMenuDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
+        var tick = 0
         while (true) {
             engine.pollPosition()
+            tick++
+            if (isJellyfinMedia && tick % 25 == 0) {
+                val s = engine.state.value
+                onPeriodicJellyfinPing(s.positionMs, !s.isPlaying)
+            }
             delay(350L)
         }
     }
 
-    // Auto-play next video in folder when ended
     LaunchedEffect(uiState.isEnded) {
         if (uiState.isEnded && hasNext) {
             onNext()
         }
     }
 
-    // Auto-hide OSD setelah 3.8 detik saat sedang memutar
-    val anyDialogOpen = showDecoderDialog || showAudioDialog || showSubtitleDialog || showMoreMenuDialog
+    val anyDialogOpen = showDecoderDialog || showJellyfinStreamDialog || showAudioDialog || showSubtitleDialog || showMoreMenuDialog
     LaunchedEffect(showOsd, uiState.isPlaying, anyDialogOpen, isSwipeSeeking) {
         if (showOsd && uiState.isPlaying && !anyDialogOpen && !isSwipeSeeking) {
             delay(3800L)
@@ -402,7 +543,7 @@ private fun MxPlayerWindow(
 
     LaunchedEffect(activeHud) {
         if (activeHud != ActiveGestureHud.NONE) {
-            delay(1100L)
+            delay(1000L)
             activeHud = ActiveGestureHud.NONE
         }
     }
@@ -415,13 +556,14 @@ private fun MxPlayerWindow(
     }
 
     val maxVolPercent = if (settings.volumeBoostEnabled) 200f else 100f
+    val tabularStyle = TextStyle(fontFeatureSettings = "tnum")
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
     ) {
-        // 1. VIDEO SURFACE (with Pinch-to-Zoom & Pan)
+        // 1. VIDEO SURFACE
         AndroidView(
             modifier = Modifier
                 .fillMaxSize()
@@ -449,14 +591,10 @@ private fun MxPlayerWindow(
         )
 
         if (nightMode) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0x5E000000))
-            )
+            Box(modifier = Modifier.fillMaxSize().background(Color(0x5E000000)))
         }
 
-        // 2. GESTURE LAYER (Tap, Double-Tap Seek, Long-Press 2x, Vertical Brightness/Volume, Horizontal Seek, Pinch Zoom)
+        // 2. UNIFIED GESTURE SURFACE (1-finger Swipe Seek/Brightness/Volume + 2-finger Pinch Zoom + Tap/DoubleTap/Hold)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -496,75 +634,113 @@ private fun MxPlayerWindow(
                         }
                     )
                 }
-                .pointerInput(isLocked, maxVolPercent) {
-                    if (!isLocked && zoomScale <= 1.02f) {
-                        detectVerticalDragGestures { change, dragAmount ->
-                            change.consume()
-                            val isLeft = change.position.x < size.width / 2f
-                            val delta = -dragAmount / size.height.coerceAtLeast(1)
-                            if (isLeft) {
-                                brightness = (brightness + delta * 1.15f).coerceIn(0.05f, 1f)
-                                onBrightnessChange(brightness)
-                                activeHud = ActiveGestureHud.BRIGHTNESS
-                            } else {
-                                volumePercent = (volumePercent + delta * 180f).coerceIn(0f, maxVolPercent)
-                                onSystemVolumeFraction((volumePercent / 100f).coerceIn(0f, 1f))
-                                engine.setVolumeBoostPercent(volumePercent.toInt())
-                                activeHud = ActiveGestureHud.VOLUME
-                            }
-                        }
-                    }
-                }
-                .pointerInput(isLocked, settings.swipeSeekEnabled) {
-                    if (!isLocked && settings.swipeSeekEnabled && zoomScale <= 1.02f) {
-                        detectHorizontalDragGestures(
-                            onDragStart = {
-                                val cur = engine.state.value.positionMs
-                                swipeSeekStartMs = cur
-                                swipeSeekTargetMs = cur
-                                isSwipeSeeking = true
-                            },
-                            onDragEnd = {
-                                if (isSwipeSeeking) {
-                                    engine.seekTo(swipeSeekTargetMs)
+                .pointerInput(isLocked, maxVolPercent, settings.swipeSeekEnabled, settings.pinchZoomEnabled) {
+                    if (isLocked) return@pointerInput
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val startX = down.position.x
+                        val slop = viewConfiguration.touchSlop
+                        var axis = GestureAxis.UNDETERMINED
+                        var accDx = 0f
+                        var accDy = 0f
+
+                        do {
+                            val event = awaitPointerEvent()
+                            val pressed = event.changes.filter { it.pressed }
+                            if (pressed.isEmpty()) break
+
+                            // 2+ fingers -> Pinch Zoom & Pan
+                            if (pressed.size >= 2 && settings.pinchZoomEnabled) {
+                                if (axis == GestureAxis.HORIZONTAL && isSwipeSeeking) {
                                     isSwipeSeeking = false
                                 }
-                            },
-                            onDragCancel = { isSwipeSeeking = false },
-                            onHorizontalDrag = { change, dragAmount ->
-                                change.consume()
-                                val dur = engine.state.value.durationMs.coerceAtLeast(60_000L)
-                                // Full screen width swipe = max 90 seconds (MX Player fine control)
-                                val spanMs = minOf(dur, 90_000L)
-                                val deltaMs = ((dragAmount / size.width.coerceAtLeast(1)) * spanMs).toLong()
-                                swipeSeekTargetMs = (swipeSeekTargetMs + deltaMs).coerceIn(0L, engine.state.value.durationMs.coerceAtLeast(0L))
-                            }
-                        )
-                    }
-                }
-                .pointerInput(isLocked, settings.pinchZoomEnabled) {
-                    if (!isLocked && settings.pinchZoomEnabled) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            if (abs(zoom - 1f) > 0.008f || zoomScale > 1.02f) {
-                                val newScale = (zoomScale * zoom).coerceIn(0.5f, 2.5f)
-                                zoomScale = newScale
-                                panOffset = if (newScale > 1.02f) {
-                                    Offset(
-                                        x = (panOffset.x + pan.x).coerceIn(-600f, 600f),
-                                        y = (panOffset.y + pan.y).coerceIn(-360f, 360f)
-                                    )
-                                } else {
-                                    Offset.Zero
+                                axis = GestureAxis.PINCH_ZOOM
+                                val z = event.calculateZoom()
+                                val p = event.calculatePan()
+                                if (abs(z - 1f) > 0.004f || p != Offset.Zero) {
+                                    val newScale = (zoomScale * z).coerceIn(0.5f, 2.5f)
+                                    zoomScale = newScale
+                                    panOffset = if (newScale > 1.02f) {
+                                        Offset(
+                                            x = (panOffset.x + p.x).coerceIn(-650f, 650f),
+                                            y = (panOffset.y + p.y).coerceIn(-380f, 380f)
+                                        )
+                                    } else Offset.Zero
+                                    centerToastText = "${(newScale * 100).toInt()}%"
                                 }
-                                centerToastText = "${(newScale * 100).toInt()}%"
+                                event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                continue
                             }
+
+                            if (axis == GestureAxis.PINCH_ZOOM) continue
+                            val change = pressed.first()
+                            val delta = change.positionChange()
+                            if (delta == Offset.Zero) continue
+
+                            if (axis == GestureAxis.UNDETERMINED) {
+                                accDx += delta.x
+                                accDy += delta.y
+                                if (abs(accDx) > slop || abs(accDy) > slop) {
+                                    axis = when {
+                                        zoomScale > 1.05f -> GestureAxis.PAN_ZOOMED
+                                        abs(accDx) > abs(accDy) * 1.1f && settings.swipeSeekEnabled -> {
+                                            val cur = engine.state.value.positionMs
+                                            swipeSeekStartMs = cur
+                                            swipeSeekTargetMs = cur
+                                            isSwipeSeeking = true
+                                            GestureAxis.HORIZONTAL
+                                        }
+                                        startX < size.width / 2f -> GestureAxis.VERTICAL_LEFT
+                                        else -> GestureAxis.VERTICAL_RIGHT
+                                    }
+                                }
+                            }
+
+                            when (axis) {
+                                GestureAxis.HORIZONTAL -> {
+                                    change.consume()
+                                    val dur = engine.state.value.durationMs.coerceAtLeast(60_000L)
+                                    val spanMs = minOf(dur, 90_000L)
+                                    val stepMs = ((delta.x / size.width.coerceAtLeast(1)) * spanMs).toLong()
+                                    val maxDur = engine.state.value.durationMs.takeIf { it > 0L } ?: (swipeSeekStartMs + 3_600_000L)
+                                    swipeSeekTargetMs = (swipeSeekTargetMs + stepMs).coerceIn(0L, maxDur)
+                                }
+                                GestureAxis.VERTICAL_LEFT -> {
+                                    change.consume()
+                                    val dFrac = -delta.y / (size.height.coerceAtLeast(1) * 0.72f)
+                                    brightness = (brightness + dFrac).coerceIn(0.05f, 1f)
+                                    onBrightnessChange(brightness)
+                                    activeHud = ActiveGestureHud.BRIGHTNESS
+                                }
+                                GestureAxis.VERTICAL_RIGHT -> {
+                                    change.consume()
+                                    val dVol = (-delta.y / (size.height.coerceAtLeast(1) * 0.72f)) * maxVolPercent
+                                    volumePercent = (volumePercent + dVol).coerceIn(0f, maxVolPercent)
+                                    onSystemVolumeFraction((volumePercent / 100f).coerceIn(0f, 1f))
+                                    engine.setVolumeBoostPercent(volumePercent.toInt())
+                                    activeHud = ActiveGestureHud.VOLUME
+                                }
+                                GestureAxis.PAN_ZOOMED -> {
+                                    change.consume()
+                                    panOffset = Offset(
+                                        x = (panOffset.x + delta.x).coerceIn(-650f, 650f),
+                                        y = (panOffset.y + delta.y).coerceIn(-380f, 380f)
+                                    )
+                                }
+                                else -> Unit
+                            }
+                        } while (true)
+
+                        if (axis == GestureAxis.HORIZONTAL && isSwipeSeeking) {
+                            engine.seekTo(swipeSeekTargetMs)
+                            isSwipeSeeking = false
                         }
                     }
                 }
         )
 
-        // 3. MX PLAYER TRANSIENT OVERLAYS (Hanya muncul saat gestur aktif!)
-        if (uiState.isBuffering) {
+        // 3. TRANSIENT FEEDBACK OVERLAYS
+        if (uiState.isBuffering || isSwitchingStream) {
             CircularProgressIndicator(
                 color = Color.White,
                 strokeWidth = 2.5.dp,
@@ -574,30 +750,28 @@ private fun MxPlayerWindow(
             )
         }
 
-        // Hold 2x Pill di bagian atas tengah
         AnimatedVisibility(
             visible = isHoldSpeedActive,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = 22.dp)
+                .padding(top = 20.dp)
         ) {
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
-                    .background(Color(0xD9000000))
-                    .border(1.dp, PxColors.Border, RoundedCornerShape(999.dp))
+                    .background(Color(0xD9121212))
+                    .border(1.dp, Color(0xFF333333), RoundedCornerShape(999.dp))
                     .padding(horizontal = 14.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(Icons.Rounded.FastForward, null, tint = PxColors.DirectPlayGreen, modifier = Modifier.size(16.dp))
-                Text("${settings.longPressSpeed}x Cepat", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text("${settings.longPressSpeed}x", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
         }
 
-        // Horizontal Swipe Scrubbing Seek Center Display (MX Player Classic: 01:14:22 [+00:45])
         if (isSwipeSeeking) {
             val diffMs = swipeSeekTargetMs - swipeSeekStartMs
             val sign = if (diffMs >= 0) "+" else "−"
@@ -605,21 +779,24 @@ private fun MxPlayerWindow(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xD9000000))
+                    .background(Color(0xE0101010))
                     .border(1.dp, Color(0xFF333333), RoundedCornerShape(14.dp))
-                    .padding(horizontal = 22.dp, vertical = 12.dp),
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
                     text = formatTime(swipeSeekTargetMs),
+                    style = tabularStyle,
                     color = Color.White,
                     fontSize = 26.sp,
                     fontWeight = FontWeight.Bold
                 )
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = "[ $sign${formatTime(abs(diffMs))} ]",
+                    style = tabularStyle,
                     color = PxColors.DirectPlayGreen,
-                    fontSize = 14.sp,
+                    fontSize = 13.5.sp,
                     fontWeight = FontWeight.SemiBold
                 )
             }
@@ -628,20 +805,19 @@ private fun MxPlayerWindow(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xCC000000))
+                    .background(Color(0xD9101010))
                     .border(1.dp, Color(0xFF333333), RoundedCornerShape(12.dp))
                     .padding(horizontal = 18.dp, vertical = 10.dp)
             ) {
                 Text(
                     text = centerToastText.orEmpty(),
                     color = Color.White,
-                    fontSize = 18.sp,
+                    fontSize = 17.sp,
                     fontWeight = FontWeight.Bold
                 )
             }
         }
 
-        // Vertical Brightness / Volume HUD (HANYA muncul saat jari benar-benar menggeser!)
         if (activeHud == ActiveGestureHud.BRIGHTNESS) {
             MxGestureSideBar(
                 icon = Icons.Rounded.Brightness6,
@@ -655,7 +831,7 @@ private fun MxPlayerWindow(
             val isBoosted = volumePercent > 100f
             MxGestureSideBar(
                 icon = Icons.AutoMirrored.Rounded.VolumeUp,
-                title = if (isBoosted) "Boost Audio" else "Volume",
+                title = if (isBoosted) "Boost" else "Volume",
                 valueText = "${volumePercent.toInt()}%",
                 fraction = (volumePercent / maxVolPercent).coerceIn(0f, 1f),
                 accentColor = if (isBoosted) PxColors.DirectPlayGreen else Color.White,
@@ -663,7 +839,7 @@ private fun MxPlayerWindow(
             )
         }
 
-        // 4. MODE TERKUNCI (MX Player Lock Mode — hanya 1 tombol gembok mengambang di kiri atas)
+        // 4. LOCKED OVERLAY
         AnimatedVisibility(
             visible = isLocked && showOsd,
             enter = fadeIn(),
@@ -687,7 +863,7 @@ private fun MxPlayerWindow(
             }
         }
 
-        // 5. FULL MX PLAYER OSD (Top Bar + Collapsible Quick Strip + Bottom Transport Bar)
+        // 5. FULL MX PLAYER OSD
         AnimatedVisibility(
             visible = !isLocked && showOsd,
             enter = fadeIn(),
@@ -695,7 +871,7 @@ private fun MxPlayerWindow(
             modifier = Modifier.fillMaxSize()
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // TOP BAR MX PLAYER
+                // TOP BAR
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -704,7 +880,7 @@ private fun MxPlayerWindow(
                                 listOf(Color(0xE6000000), Color(0x99000000), Color.Transparent)
                             )
                         )
-                        .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 10.dp),
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
@@ -722,7 +898,32 @@ private fun MxPlayerWindow(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
 
-                    // Tombol Decoder Khas MX Player (HW+ / HW / SW)
+                    // Live Jellyfin Stream Mode Pill (Direct Play <-> Transcode on-the-fly!)
+                    if (isJellyfinMedia) {
+                        val badge = uiState.media?.playbackBadge ?: "DIRECT PLAY"
+                        val isTrans = badge.contains("TRANSCODE", ignoreCase = true)
+                        val pillColor = if (isTrans) PxColors.TranscodeAmber else PxColors.DirectPlayGreen
+                        Surface(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { showJellyfinStreamDialog = true },
+                            color = pillColor.copy(alpha = 0.2f),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, pillColor)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Rounded.Tune, null, tint = pillColor, modifier = Modifier.size(13.dp))
+                                Text(badge, color = pillColor, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+
+                    // MX Decoder Pill (HW+ / HW / SW)
                     Surface(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
@@ -733,25 +934,25 @@ private fun MxPlayerWindow(
                         Text(
                             text = uiState.decoderMode.name.replace("_", "+"),
                             color = Color.Black,
-                            fontSize = 11.5.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
                         )
                     }
 
-                    Spacer(modifier = Modifier.width(4.dp))
-                    IconButton(onClick = { showAudioDialog = true }, modifier = Modifier.size(38.dp)) {
-                        Icon(Icons.Rounded.Audiotrack, "Trek Audio", tint = Color.White, modifier = Modifier.size(21.dp))
+                    Spacer(modifier = Modifier.width(2.dp))
+                    IconButton(onClick = { showAudioDialog = true }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Rounded.Audiotrack, "Audio", tint = Color.White, modifier = Modifier.size(20.dp))
                     }
-                    IconButton(onClick = { showSubtitleDialog = true }, modifier = Modifier.size(38.dp)) {
-                        Icon(Icons.Rounded.Subtitles, "Subtitle", tint = Color.White, modifier = Modifier.size(21.dp))
+                    IconButton(onClick = { showSubtitleDialog = true }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Rounded.Subtitles, "Subtitle", tint = Color.White, modifier = Modifier.size(20.dp))
                     }
-                    IconButton(onClick = { showMoreMenuDialog = true }, modifier = Modifier.size(38.dp)) {
-                        Icon(Icons.Rounded.MoreVert, "Menu", tint = Color.White, modifier = Modifier.size(21.dp))
+                    IconButton(onClick = { showMoreMenuDialog = true }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Rounded.MoreVert, "Opsi", tint = Color.White, modifier = Modifier.size(20.dp))
                     }
                 }
 
-                // COLLAPSIBLE QUICK ACTION PILLS (Khas MX Player di kiri atas!)
+                // COLLAPSIBLE QUICK STRIP
                 Row(
                     modifier = Modifier
                         .padding(horizontal = 14.dp)
@@ -807,29 +1008,23 @@ private fun MxPlayerWindow(
                                 else -> "Ulang"
                             },
                             activeColor = if (uiState.abLoopStartMs != null) PxColors.TranscodeAmber else null
-                        ) {
-                            engine.toggleAbLoopPoint()
-                        }
+                        ) { engine.toggleAbLoopPoint() }
                         MxQuickActionChip(
                             icon = Icons.Rounded.Nightlight,
                             label = "Malam",
                             activeColor = if (nightMode) PxColors.TranscodeAmber else null
-                        ) {
-                            nightMode = !nightMode
-                        }
+                        ) { nightMode = !nightMode }
                         MxQuickActionChip(
                             icon = if (uiState.isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
                             label = if (uiState.isMuted) "Bisu" else "Suara",
                             activeColor = if (uiState.isMuted) PxColors.Destructive else null
-                        ) {
-                            engine.setMuted(!uiState.isMuted)
-                        }
+                        ) { engine.setMuted(!uiState.isMuted) }
                     }
                 }
 
                 Spacer(modifier = Modifier.weight(1f))
 
-                // BOTTOM TRANSPORT BAR MX PLAYER (Time | Slider | Remaining + Lock | Prev Play Next | PiP Aspect)
+                // BOTTOM TRANSPORT BAR
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -848,6 +1043,7 @@ private fun MxPlayerWindow(
                     ) {
                         Text(
                             text = formatTime(uiState.positionMs),
+                            style = tabularStyle,
                             color = Color.White,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
@@ -858,20 +1054,21 @@ private fun MxPlayerWindow(
                             valueRange = 0f..dur.toFloat(),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(26.dp),
+                                .height(24.dp),
                             colors = SliderDefaults.colors(
                                 thumbColor = Color.White,
                                 activeTrackColor = Color.White,
-                                inactiveTrackColor = Color(0x66FFFFFF)
+                                inactiveTrackColor = Color(0x55FFFFFF)
                             )
                         )
-                        val rightTimeText = if (showRemainingTime && uiState.durationMs > 0L) {
+                        val rightTime = if (showRemainingTime && uiState.durationMs > 0L) {
                             "−${formatTime((uiState.durationMs - uiState.positionMs).coerceAtLeast(0L))}"
                         } else {
                             formatTime(uiState.durationMs)
                         }
                         Text(
-                            text = rightTimeText,
+                            text = rightTime,
+                            style = tabularStyle,
                             color = Color(0xFFD4D4D4),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
@@ -881,34 +1078,27 @@ private fun MxPlayerWindow(
 
                     Spacer(modifier = Modifier.height(4.dp))
 
-                    // Baris Bawah MX Player: Kiri (Lock) — Tengah (Prev, Play/Pause, Next) — Kanan (PiP, Aspect Ratio)
                     Box(modifier = Modifier.fillMaxWidth()) {
-                        // Kiri: Lock
                         IconButton(
                             onClick = { isLocked = true },
                             modifier = Modifier.align(Alignment.CenterStart)
                         ) {
-                            Icon(Icons.Rounded.LockOpen, "Kunci Layar", tint = Color.White, modifier = Modifier.size(22.dp))
+                            Icon(Icons.Rounded.LockOpen, "Kunci", tint = Color.White, modifier = Modifier.size(22.dp))
                         }
 
-                        // Tengah: Prev • Play/Pause • Next
                         Row(
                             modifier = Modifier.align(Alignment.Center),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(24.dp)
                         ) {
-                            IconButton(
-                                onClick = onPrev,
-                                enabled = hasPrev
-                            ) {
+                            IconButton(onClick = onPrev, enabled = hasPrev) {
                                 Icon(
                                     imageVector = Icons.Rounded.SkipPrevious,
                                     contentDescription = "Sebelumnya",
-                                    tint = if (hasPrev) Color.White else Color(0x55FFFFFF),
+                                    tint = if (hasPrev) Color.White else Color(0x44FFFFFF),
                                     modifier = Modifier.size(30.dp)
                                 )
                             }
-
                             Surface(
                                 modifier = Modifier
                                     .size(50.dp)
@@ -926,21 +1116,16 @@ private fun MxPlayerWindow(
                                     )
                                 }
                             }
-
-                            IconButton(
-                                onClick = onNext,
-                                enabled = hasNext
-                            ) {
+                            IconButton(onClick = onNext, enabled = hasNext) {
                                 Icon(
                                     imageVector = Icons.Rounded.SkipNext,
                                     contentDescription = "Berikutnya",
-                                    tint = if (hasNext) Color.White else Color(0x55FFFFFF),
+                                    tint = if (hasNext) Color.White else Color(0x44FFFFFF),
                                     modifier = Modifier.size(30.dp)
                                 )
                             }
                         }
 
-                        // Kanan: PiP & Aspect Ratio / Reset Zoom
                         Row(
                             modifier = Modifier.align(Alignment.CenterEnd),
                             verticalAlignment = Alignment.CenterVertically,
@@ -968,7 +1153,7 @@ private fun MxPlayerWindow(
                                     }
                                 }
                             ) {
-                                Icon(Icons.Rounded.AspectRatio, "Rasio Layar", tint = Color.White, modifier = Modifier.size(22.dp))
+                                Icon(Icons.Rounded.AspectRatio, "Rasio", tint = Color.White, modifier = Modifier.size(22.dp))
                             }
                         }
                     }
@@ -977,7 +1162,53 @@ private fun MxPlayerWindow(
         }
     }
 
-    // DIALOG PILIH DEKODER (HW+ / HW / SW) ALA MX PLAYER + TEMA PX-CLONE
+    // DIALOG GANTI MODE STREAM JELLYFIN LANGSUNG DI PLAYER (Direct Play vs Transcode)
+    if (showJellyfinStreamDialog) {
+        val currentBadge = uiState.media?.playbackBadge.orEmpty()
+        MxOverlayDialog(title = "Mode Streaming Jellyfin", onDismiss = { showJellyfinStreamDialog = false }) {
+            val isDirect = !currentBadge.contains("TRANSCODE", true)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        showJellyfinStreamDialog = false
+                        onSwitchJellyfinMode(JellyfinStreamMode.DIRECT_PLAY, 60)
+                    }
+                    .padding(vertical = 11.dp, horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Direct Play (Tanpa Transcode)", color = if (isDirect) PxColors.DirectPlayGreen else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Kualitas asli berkas server • 0% beban CPU server", color = Color(0xFF8A8A8A), fontSize = 11.sp)
+                }
+                if (isDirect) Text("✓", color = PxColors.DirectPlayGreen, fontWeight = FontWeight.Bold)
+            }
+
+            JellyfinApiClient.transcodePresets.forEach { preset ->
+                HorizontalDivider(color = Color(0xFF222222))
+                val active = currentBadge == "TRANSCODE ${preset.mbps}M"
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            showJellyfinStreamDialog = false
+                            onSwitchJellyfinMode(JellyfinStreamMode.TRANSCODE, preset.mbps)
+                        }
+                        .padding(vertical = 11.dp, horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Transcode • ${preset.label}", color = if (active) PxColors.TranscodeAmber else Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Encode ulang HLS H.264/AAC dari server Jellyfin", color = Color(0xFF8A8A8A), fontSize = 11.sp)
+                    }
+                    if (active) Text("✓", color = PxColors.TranscodeAmber, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+
     if (showDecoderDialog) {
         MxOverlayDialog(title = "Pilih Dekoder", onDismiss = { showDecoderDialog = false }) {
             listOf(
@@ -1009,7 +1240,6 @@ private fun MxPlayerWindow(
         }
     }
 
-    // DIALOG TREK AUDIO
     if (showAudioDialog) {
         MxOverlayDialog(title = "Trek Audio", onDismiss = { showAudioDialog = false }) {
             if (uiState.audioTracks.isEmpty()) {
@@ -1027,7 +1257,7 @@ private fun MxPlayerWindow(
                             .padding(vertical = 12.dp, horizontal = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(t.label, color = if (t.isSelected) PxColors.DirectPlayGreen else Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                        Text(t.label, color = if (t.isSelected) PxColors.DirectPlayGreen else Color.White, fontSize = 13.5.sp)
                         if (t.isSelected) Text("✓", color = PxColors.DirectPlayGreen, fontWeight = FontWeight.Bold)
                     }
                 }
@@ -1035,7 +1265,6 @@ private fun MxPlayerWindow(
         }
     }
 
-    // DIALOG SUBTITLE
     if (showSubtitleDialog) {
         MxOverlayDialog(title = "Trek Subtitle", onDismiss = { showSubtitleDialog = false }) {
             val anySubSelected = uiState.subtitleTracks.any { it.isSelected }
@@ -1071,7 +1300,6 @@ private fun MxPlayerWindow(
         }
     }
 
-    // DIALOG MENU OPSI LAINNYA (⋮)
     if (showMoreMenuDialog) {
         MxOverlayDialog(title = "Opsi Pemutaran", onDismiss = { showMoreMenuDialog = false }) {
             Text("Kecepatan Pemutaran", color = Color(0xFF8A8A8A), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
@@ -1156,8 +1384,8 @@ private fun MxGestureSideBar(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        modifier = modifier.width(170.dp),
-        color = Color(0xD9121212),
+        modifier = modifier.width(176.dp),
+        color = Color(0xE0121212),
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, Color(0xFF2E2E2E))
     ) {

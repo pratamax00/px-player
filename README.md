@@ -13,7 +13,7 @@ Aplikasi **Android All-in-One Media Player & Native Jellyfin Client** open-sourc
 | [docs/Architecture.md](./docs/Architecture.md) | Lapisan arsitektur, abstraksi Dual Engine, alur Jellyfin, dan peta modul |
 | [docs/Decisions.md](./docs/Decisions.md) | Architecture Decision Records (ADR-001 s.d. ADR-006) |
 | [docs/Domain-Rules.md](./docs/Domain-Rules.md) | Aturan pemilihan engine, kebijakan Direct Play vs Transcode, dan sync progress |
-| [docs/Data-Storage.md](./docs/Data-Storage.md) | Lokasi penyimpanan, skema Room DB, `PxPlayerStore` (`schemaVersion = 1`), dan `.pxplayer` |
+| [docs/Data-Storage.md](./docs/Data-Storage.md) | Lokasi penyimpanan lokal `PxPlayerStore`, akun server Jellyfin, dan riwayat tontonan |
 | [docs/Glossary.md](./docs/Glossary.md) | Daftar istilah teknis dan domain PX-Player |
 | [AGENTS.md](./AGENTS.md) | Aturan kerja, invarian wajib, sinkronisasi FigCraft, dan alur rilis |
 
@@ -34,9 +34,8 @@ Aplikasi **Android All-in-One Media Player & Native Jellyfin Client** open-sourc
 - **Kontrol & Kustomisasi Penuh**
   - Gesture lengkap (brightness, volume, seek, double-tap detik bebas, long-press speed, pinch-to-zoom, lock screen).
   - Subtitle & audio canggih: font kustom (`.ttf`/`.otf`), warna/outline/posisi, override ASS, sinkronisasi delay (`±ms`), volume boost, dan Auto Frame-Rate Matching.
-- **Cadangan `.pxplayer` Berversi & In-App Updater**
-  - Ekspor/pulihkan seluruh preferensi, profil engine, `mpv.conf`, dan daftar server lewat berkas JSON `.pxplayer` (`schemaVersion = 1`).
-  - Pembaruan otomatis langsung dari **GitHub Releases**.
+- **In-App Updater GitHub Releases**
+  - Notifikasi floating update identik ekosistem PX dan pembaruan APK otomatis langsung dari **GitHub Releases**.
 
 ---
 
@@ -48,7 +47,7 @@ Aplikasi **Android All-in-One Media Player & Native Jellyfin Client** open-sourc
 | **Playback Core** | `core-player/` | Abstraksi `PxPlaybackEngine`, implementasi `Media3Engine` & `MpvEngine`, OSD & Gesture |
 | **Jellyfin Client** | `core-jellyfin/` | Wrapper `jellyfin-sdk-kotlin`, `JellyfinPlaybackPolicy`, `DeviceProfileBuilder`, sync |
 | **Local & Network** | `core-sources/` | MediaStore scanner lokal, SMB/WebDAV/SFTP/URL data source resolver |
-| **Storage & Backup** | `core-storage/` | Room DB (riwayat, resume, offline download), `PxPlayerStore` (`.pxplayer` JSON) |
+| **Storage** | `core-storage/` | `PxPlayerStore` (preferensi tema/pemutar, multi-server Jellyfin, riwayat resume) |
 
 ---
 

@@ -3,10 +3,8 @@ package com.pratamax.pxplayer
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -17,7 +15,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import com.pratamax.pxplayer.core.sources.LocalMediaRepository
-import com.pratamax.pxplayer.core.storage.DecoderMode
 import com.pratamax.pxplayer.core.updater.GitHubUpdater
 import com.pratamax.pxplayer.ui.PlayRequest
 import com.pratamax.pxplayer.ui.PxPlayerApp
@@ -31,42 +28,6 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) refreshNonce++
-    }
-
-    private val exportBackupLauncher = registerForActivityResult(
-        ActivityResultContracts.CreateDocument("application/json")
-    ) { uri: Uri? ->
-        if (uri == null) return@registerForActivityResult
-        val app = application as PxPlayerApplication
-        runCatching {
-            val json = app.store.toJson(app.store.load())
-            contentResolver.openOutputStream(uri)?.use { out ->
-                out.write(json.toByteArray(Charsets.UTF_8))
-            }
-            Toast.makeText(this, "Cadangan .pxplayer berhasil disimpan", Toast.LENGTH_SHORT).show()
-        }.onFailure {
-            Toast.makeText(this, "Gagal menyimpan cadangan", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private val importBackupLauncher = registerForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        if (uri == null) return@registerForActivityResult
-        val app = application as PxPlayerApplication
-        runCatching {
-            val raw = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                ?: error("Berkas kosong")
-            val restored = app.store.importBackupJson(raw)
-            if (restored != null) {
-                refreshNonce++
-                Toast.makeText(this, "Cadangan .pxplayer berhasil dipulihkan", Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(this, "Format berkas .pxplayer tidak valid", Toast.LENGTH_SHORT).show()
-            }
-        }.onFailure {
-            Toast.makeText(this, "Gagal membaca berkas cadangan", Toast.LENGTH_SHORT).show()
-        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -88,8 +49,6 @@ class MainActivity : ComponentActivity() {
                 externalFeedback = toastFeedback,
                 onConsumeFeedback = { toastFeedback = null },
                 onRequestPermission = { ensureVideoPermission() },
-                onExportBackup = { exportBackupLauncher.launch("px-player-backup.pxplayer") },
-                onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) },
                 onPlayMedia = { req -> launchPlayer(req) }
             )
         }
@@ -104,10 +63,21 @@ class MainActivity : ComponentActivity() {
             putExtra(PlayerActivity.EXTRA_START_POS_MS, req.startPosMs)
             putExtra(PlayerActivity.EXTRA_FORCE_BG_PLAY, req.forceBackgroundPlay)
             req.overrideDecoder?.let { putExtra(PlayerActivity.EXTRA_OVERRIDE_DECODER, it.name) }
+
+            if (req.jellyfinItemId.isNotBlank()) {
+                putExtra(PlayerActivity.EXTRA_JELLYFIN_ITEM_ID, req.jellyfinItemId)
+                putExtra(PlayerActivity.EXTRA_JELLYFIN_MEDIA_SOURCE_ID, req.jellyfinMediaSourceId)
+                putExtra(PlayerActivity.EXTRA_JELLYFIN_PLAY_SESSION_ID, req.jellyfinPlaySessionId)
+                putExtra(PlayerActivity.EXTRA_JELLYFIN_BADGE, req.jellyfinBadge)
+            }
+
             if (req.playlistUris.isNotEmpty()) {
                 putStringArrayListExtra(PlayerActivity.EXTRA_PLAYLIST_URIS, ArrayList(req.playlistUris))
                 putStringArrayListExtra(PlayerActivity.EXTRA_PLAYLIST_TITLES, ArrayList(req.playlistTitles))
                 putStringArrayListExtra(PlayerActivity.EXTRA_PLAYLIST_KEYS, ArrayList(req.playlistKeys))
+                if (req.playlistJellyfinIds.isNotEmpty()) {
+                    putStringArrayListExtra(PlayerActivity.EXTRA_PLAYLIST_JELLYFIN_IDS, ArrayList(req.playlistJellyfinIds))
+                }
                 putExtra(PlayerActivity.EXTRA_PLAYLIST_INDEX, req.playlistIndex)
             }
         }

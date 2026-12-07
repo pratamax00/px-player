@@ -6,7 +6,7 @@ File ini berisi aturan wajib bagi AI agent maupun kontributor yang bekerja di re
 
 | Komponen | Spesifikasi |
 | :--- | :--- |
-| Platform | Android (`minSdk = 26`, `compileSdk = 35`, `targetSdk = 35`) |
+| Platform | Android (`minSdk = 26`, `compileSdk = 36`, `targetSdk = 35`) |
 | Package Name | `com.pratamax.pxplayer` |
 | Bahasa & UI | Kotlin, Jetpack Compose, Material 3 |
 | Toolchain Build | JDK 21 (Temurin), Gradle `8.11.1+`, Android NDK (jika build native diperlukan) |
@@ -23,10 +23,10 @@ File ini berisi aturan wajib bagi AI agent maupun kontributor yang bekerja di re
 ## 3. Invarian Wajib
 
 1. **Keystore rilis PERMANEN**: build rilis di CI memakai secret `KEYSTORE_BASE64`. Jangan pernah mengganti, menghapus, atau mem-commit berkas `.jks`/`.keystore` ke repo agar update in-place lewat `GitHubUpdater` tidak terputus.
-2. **Kompatibilitas `schemaVersion`**: `PxPlayerStore` menggunakan `schemaVersion = 1`. Perubahan struktur JSON wajib menjaga backward-compatibility terhadap berkas cadangan `.pxplayer` versi lama.
+2. **Tanpa Fitur Backup/Restore**: PX-Player tidak menyertakan fitur ekspor/impor berkas backup `.pxplayer`; seluruh setelan, sesi server Jellyfin, dan posisi resume disimpan lokal lewat `PxPlayerStore` (dan disinkronkan langsung ke server Jellyfin untuk pustaka Jellyfin).
 3. **Tema AMOLED `#000000` sebagai default**: pertahankan palet dasar keluarga PX (latar `#000000`, permukaan `#141414`, border `#262626`, CTA `#FFFFFF`, hijau `#22C55E` untuk status Direct Play / aktif, amber `#F59E0B` untuk status Transcode). Opsi tema/aksen kustom bersifat opsional di Setelan.
 4. **Kebijakan Jellyfin eksplisit**: jangan memaksa server melakukan transcode ketika pengguna memilih mode `Direct Play Only`. Jika media gagal diputar di Media3 pada mode `Direct Play Only`, tawarkan/alihkan ke `libmpv` — bukan diam-diam menurunkan ke transcode tanpa izin pengguna.
-5. **Kerahasiaan kredensial**: berkas backup `.pxplayer` **tidak boleh** mengekspor access token Jellyfin atau password SMB/WebDAV dalam teks polos tanpa persetujuan eksplisit (default: ekspor URL server & nama profil saja).
+5. **Pustaka Terpisah (`Lokal` vs `Jellyfin`)**: pada pembukaan awal (atau lewat tab bawah simetris `Lokal | Jellyfin | Setelan`), pengguna bebas memilih sumber pustaka yang masing-masing memiliki daftar koleksinya sendiri.
 6. **Sinkronisasi wajib UI ↔ FigCraft ↔ Master Assets**: setiap perubahan desain UI atau logo di kode Compose **wajib** memakai standar logo 1:1 keluarga PX (`92dp × 92dp` Splash, `42dp × 42dp` Header, adaptive icon `108dp` dengan `PX` scale `0.86` `translateY="-7"` + wordmark monoline `y: 68..75`), disinkronkan ke `design/px-player.figcraft` + `design/preview.png`, serta disalin ke folder master aset **`D:\Data Adit\project\px-master-assets\px-player\`**.
 7. **Kunci refresh rate & frame-rate matching**: antarmuka berjalan mulus di refresh rate tertinggi (120Hz/144Hz) secara senyap tanpa badge teks `120Hz`; saat pemutaran video dengan fitur *Auto Frame-Rate Matching* aktif, layar boleh menyesuaikan ke fps konten (24/25/30/60Hz) dan wajib kembali ke refresh rate tertinggi saat keluar dari player.
 
@@ -39,7 +39,7 @@ px-player/
 ├── core-player/                  # PxPlaybackEngine, Media3Engine, MpvEngine, Player OSD & Gestures
 ├── core-jellyfin/                # Jellyfin SDK client, PlaybackPolicy, DeviceProfileBuilder, Sync
 ├── core-sources/                 # Local MediaStore scanner, SMB/WebDAV/SFTP/URL resolver
-├── core-storage/                 # Room DB (history/resume/downloads) & PxPlayerStore (.pxplayer)
+├── core-storage/                 # PxPlayerStore (setelan, sesi server Jellyfin, riwayat resume)
 ├── design/                       # Aset FigCraft (px-player.figcraft, preview.png)
 └── docs/                         # Dokumentasi PRD, Arsitektur, ADR, Aturan Domain, Storage, Tasks
 ```

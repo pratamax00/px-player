@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -39,13 +40,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Movie
@@ -53,7 +54,6 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -77,13 +77,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -94,7 +95,7 @@ import com.pratamax.pxplayer.core.sources.LocalVideoFolder
 import com.pratamax.pxplayer.core.sources.LocalVideoItem
 import com.pratamax.pxplayer.core.sources.VideoThumbnailCache
 import com.pratamax.pxplayer.core.storage.DecoderMode
-import com.pratamax.pxplayer.core.storage.JellyfinPolicyMode
+import com.pratamax.pxplayer.core.storage.MediaSourceMode
 import com.pratamax.pxplayer.core.storage.PxPlayerStore
 import com.pratamax.pxplayer.core.storage.SortOrderMode
 import com.pratamax.pxplayer.core.storage.WatchHistoryEntry
@@ -102,9 +103,11 @@ import com.pratamax.pxplayer.core.updater.GitHubUpdater
 import com.pratamax.pxplayer.core.updater.ReleaseInfo
 import com.pratamax.pxplayer.ui.components.CircleIconAction
 import com.pratamax.pxplayer.ui.components.FloatingUpdateBanner
+import com.pratamax.pxplayer.ui.components.PxPlayerLogoBox
 import com.pratamax.pxplayer.ui.components.PxSplashScreen
-import com.pratamax.pxplayer.ui.components.SectionLabel
 import com.pratamax.pxplayer.ui.components.SegmentedTabItem
+import com.pratamax.pxplayer.ui.screens.JellyfinLibraryScreen
+import com.pratamax.pxplayer.ui.screens.JellyfinPlayPayload
 import com.pratamax.pxplayer.ui.screens.SettingsScreen
 import com.pratamax.pxplayer.ui.theme.PxColors
 import com.pratamax.pxplayer.ui.theme.PxPlayerTheme
@@ -119,11 +122,20 @@ data class PlayRequest(
     val startPosMs: Long,
     val overrideDecoder: DecoderMode? = null,
     val forceBackgroundPlay: Boolean = false,
+    val jellyfinItemId: String = "",
+    val jellyfinMediaSourceId: String = "",
+    val jellyfinPlaySessionId: String = "",
+    val jellyfinBadge: String = "",
     val playlistUris: List<String> = emptyList(),
     val playlistTitles: List<String> = emptyList(),
     val playlistKeys: List<String> = emptyList(),
+    val playlistJellyfinIds: List<String> = emptyList(),
     val playlistIndex: Int = 0
 )
+
+private const val TAB_LOCAL = 0
+private const val TAB_JELLYFIN = 1
+private const val TAB_SETTINGS = 2
 
 @Composable
 fun PxPlayerApp(
@@ -134,8 +146,6 @@ fun PxPlayerApp(
     externalFeedback: String?,
     onConsumeFeedback: () -> Unit,
     onRequestPermission: () -> Unit,
-    onExportBackup: () -> Unit,
-    onImportBackup: () -> Unit,
     onPlayMedia: (PlayRequest) -> Unit
 ) {
     val context = LocalContext.current
@@ -146,11 +156,21 @@ fun PxPlayerApp(
     var isScanning by remember { mutableStateOf(true) }
     var localVideos by remember { mutableStateOf<List<LocalVideoItem>>(emptyList()) }
 
-    // Rute utama: "BROWSER" atau "SETTINGS" (persis pola PX-Clone)
-    var currentRoute by remember { mutableStateOf("BROWSER") }
-    // Sub-tab di dalam Browser: 0 = Folder (MX default), 1 = Semua Video, 2 = Jaringan
-    var browserSegment by remember {
-        mutableIntStateOf(if (snapshot.settings.defaultHomeView == "ALL_VIDEOS") 1 else 0)
+    // Jika preferredSource == UNSET, tampilkan pemilih sumber pustaka saat aplikasi dibuka
+    var hasChosenSessionSource by remember {
+        mutableStateOf(snapshot.settings.preferredSource != MediaSourceMode.UNSET)
+    }
+
+    // Tab utama simetris: 0 = Lokal, 1 = Jellyfin, 2 = Setelan
+    var activeTab by remember {
+        mutableIntStateOf(
+            if (snapshot.settings.preferredSource == MediaSourceMode.JELLYFIN) TAB_JELLYFIN else TAB_LOCAL
+        )
+    }
+
+    // Sub-tab di dalam Pustaka Lokal: 0 = Folder (MX default), 1 = Semua Video
+    var localSegment by remember {
+        mutableIntStateOf(if (snapshot.settings.defaultLocalView == "ALL_VIDEOS") 1 else 0)
     }
     var openedFolderName by remember { mutableStateOf<String?>(null) }
 
@@ -159,6 +179,7 @@ fun PxPlayerApp(
     var isGridView by remember { mutableStateOf(false) }
     var showSortDialog by remember { mutableStateOf(false) }
     var showStreamDialog by remember { mutableStateOf(false) }
+    var dismissedResumeKey by remember { mutableStateOf<String?>(null) }
     var selectedVideoForMenu by remember { mutableStateOf<LocalVideoItem?>(null) }
     var selectedVideoForProps by remember { mutableStateOf<LocalVideoItem?>(null) }
 
@@ -178,7 +199,7 @@ fun PxPlayerApp(
     }
 
     LaunchedEffect(Unit) {
-        delay(500L)
+        delay(450L)
         showSplash = false
         updater.checkLatestRelease().onSuccess { rel ->
             if (rel.isNewerThanCurrent && rel.apkDownloadUrl != null) {
@@ -194,15 +215,24 @@ fun PxPlayerApp(
         isScanning = false
     }
 
-    // BackHandler bertingkat ala MX Player
-    BackHandler(enabled = currentRoute == "SETTINGS" || openedFolderName != null || showSearchBar) {
+    // BackHandler bertingkat untuk Pustaka Lokal & tab Setelan
+    BackHandler(
+        enabled = hasChosenSessionSource && (
+            activeTab == TAB_SETTINGS ||
+                (activeTab == TAB_LOCAL && (openedFolderName != null || showSearchBar))
+            )
+    ) {
         when {
-            currentRoute == "SETTINGS" -> currentRoute = "BROWSER"
-            showSearchBar -> {
+            activeTab == TAB_SETTINGS -> {
+                activeTab = if (snapshot.settings.preferredSource == MediaSourceMode.JELLYFIN) TAB_JELLYFIN else TAB_LOCAL
+            }
+            activeTab == TAB_LOCAL && showSearchBar -> {
                 showSearchBar = false
                 searchQuery = ""
             }
-            openedFolderName != null -> openedFolderName = null
+            activeTab == TAB_LOCAL && openedFolderName != null -> {
+                openedFolderName = null
+            }
         }
     }
 
@@ -212,109 +242,20 @@ fun PxPlayerApp(
             return@PxPlayerTheme
         }
 
-        if (currentRoute == "SETTINGS") {
-            SettingsScreen(
-                settings = snapshot.settings,
-                historyCount = snapshot.history.size + snapshot.recentStreams.size,
-                isCheckingUpdate = isCheckingUpdate,
-                updateStatusMessage = updateStatusMessage,
-                onUpdateSettings = { newSettings ->
-                    snapshot = store.updateSettings { newSettings }
-                },
-                onResetSettings = {
-                    snapshot = store.resetSettings()
-                    Toast.makeText(context, "Setelan dikembalikan ke default", Toast.LENGTH_SHORT).show()
-                },
-                onClearHistory = {
-                    snapshot = store.clearHistory()
-                    Toast.makeText(context, "Riwayat tontonan dibersihkan", Toast.LENGTH_SHORT).show()
-                },
-                onExportBackup = onExportBackup,
-                onImportBackup = onImportBackup,
-                onCheckUpdate = {
-                    scope.launch {
-                        isCheckingUpdate = true
-                        updateStatusMessage = "Memeriksa rilis terbaru di GitHub..."
-                        updater.checkLatestRelease()
-                            .onSuccess { info ->
-                                isCheckingUpdate = false
-                                if (info.isNewerThanCurrent && info.apkDownloadUrl != null) {
-                                    availableRelease = info
-                                    updateBannerDismissed = false
-                                    updateStatusMessage = "Versi baru ${info.tagName} tersedia!"
-                                    currentRoute = "BROWSER"
-                                } else {
-                                    updateStatusMessage = "Sudah versi terbaru (v${BuildConfig.VERSION_NAME})"
-                                }
-                            }
-                            .onFailure { err ->
-                                isCheckingUpdate = false
-                                updateStatusMessage = err.message ?: "Gagal memeriksa pembaruan"
-                            }
+        // PEMILIH PUSTAKA AWAL (LOKAL ATAU SERVER JELLYFIN)
+        if (!hasChosenSessionSource) {
+            OnboardingSourceChooserScreen(
+                localVideoCount = localVideos.size,
+                savedJellyfinServerName = snapshot.activeJellyfinAccount?.serverName,
+                onSelectSource = { chosenMode, rememberAsDefault ->
+                    if (rememberAsDefault) {
+                        snapshot = store.updateSettings { it.copy(preferredSource = chosenMode) }
                     }
-                },
-                onBack = { currentRoute = "BROWSER" }
+                    activeTab = if (chosenMode == MediaSourceMode.JELLYFIN) TAB_JELLYFIN else TAB_LOCAL
+                    hasChosenSessionSource = true
+                }
             )
             return@PxPlayerTheme
-        }
-
-        val historyMap = remember(snapshot.history) { snapshot.history.associateBy { it.mediaKey } }
-
-        val sortedVideos = remember(localVideos, snapshot.settings.sortOrder, searchQuery) {
-            val filtered = if (searchQuery.isBlank()) localVideos else {
-                localVideos.filter {
-                    it.title.contains(searchQuery, ignoreCase = true) ||
-                        it.folderName.contains(searchQuery, ignoreCase = true)
-                }
-            }
-            when (snapshot.settings.sortOrder) {
-                SortOrderMode.DATE_DESC -> filtered.sortedByDescending { it.dateModifiedSec }
-                SortOrderMode.NAME_ASC -> filtered.sortedBy { it.cleanTitle.lowercase() }
-                SortOrderMode.SIZE_DESC -> filtered.sortedByDescending { it.sizeBytes }
-                SortOrderMode.DURATION_DESC -> filtered.sortedByDescending { it.durationMs }
-            }
-        }
-
-        val folders = remember(sortedVideos) {
-            sortedVideos
-                .groupBy { it.folderName }
-                .map { (name, items) ->
-                    LocalVideoFolder(
-                        name = name,
-                        pathHint = items.firstOrNull()?.relativePath ?: name,
-                        videos = items
-                    )
-                }
-                .sortedByDescending { it.latestModifiedSec }
-        }
-
-        val activeFolder = remember(openedFolderName, folders) {
-            openedFolderName?.let { target -> folders.firstOrNull { it.name == target } }
-        }
-
-        fun playVideoFromList(video: LocalVideoItem, listContext: List<LocalVideoItem>, fromStart: Boolean = false, overrideDec: DecoderMode? = null, bgOnly: Boolean = false) {
-            val savedPos = if (fromStart || !snapshot.settings.autoResume) 0L else {
-                val prev = historyMap[video.mediaKey]
-                if (prev != null && video.durationMs > 0L && prev.positionMs < (video.durationMs * 95 / 100)) {
-                    prev.positionMs
-                } else 0L
-            }
-            val idx = listContext.indexOfFirst { it.mediaKey == video.mediaKey }.coerceAtLeast(0)
-            onPlayMedia(
-                PlayRequest(
-                    title = video.cleanTitle,
-                    uri = video.uri,
-                    mediaKey = video.mediaKey,
-                    sourceType = "LOCAL",
-                    startPosMs = savedPos,
-                    overrideDecoder = overrideDec,
-                    forceBackgroundPlay = bgOnly,
-                    playlistUris = listContext.map { it.uri.toString() },
-                    playlistTitles = listContext.map { it.cleanTitle },
-                    playlistKeys = listContext.map { it.mediaKey },
-                    playlistIndex = idx
-                )
-            )
         }
 
         Box(
@@ -328,403 +269,264 @@ fun PxPlayerApp(
                     .statusBarsPadding()
                     .navigationBarsPadding()
             ) {
-                // TOP BAR (gaya PX-Clone + MX Player Breadcrumb Folder)
-                Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (activeFolder != null) {
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                CircleIconAction(
-                                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                                    tint = PxColors.TextPrimary
-                                ) { openedFolderName = null }
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column {
-                                    Text(
-                                        text = activeFolder.name,
-                                        fontSize = 19.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = PxColors.TextPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${activeFolder.videos.size} video • ${activeFolder.totalSizeLabel}",
-                                        fontSize = 11.5.sp,
-                                        color = PxColors.TextSecondary
-                                    )
-                                }
-                            }
-                        } else {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "PX-PLAYER",
-                                    fontSize = 22.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = PxColors.TextPrimary
-                                )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(7.dp)
-                                            .clip(CircleShape)
-                                            .background(if (localVideos.isNotEmpty()) PxColors.DirectPlayGreen else PxColors.TextMuted)
-                                    )
-                                    Text(
-                                        text = "${folders.size} folder • ${localVideos.size} video • ${snapshot.settings.decoderMode.name.replace("_", "+")}",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = PxColors.TextSecondary
-                                    )
-                                }
-                            }
+                // IN-FLOW FLOATING UPDATE BANNER (100% Identik PX-Clone, Rapi Tanpa Menumpuk Konten)
+                AnimatedVisibility(
+                    visible = availableRelease != null && !updateBannerDismissed && activeTab != TAB_SETTINGS,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    availableRelease?.let { rel ->
+                        Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp)) {
+                            FloatingUpdateBanner(
+                                release = rel,
+                                isDownloading = isDownloadingUpdate,
+                                downloadProgress = downloadProgress,
+                                onUpdateClick = {
+                                    val url = rel.apkDownloadUrl ?: return@FloatingUpdateBanner
+                                    scope.launch {
+                                        isDownloadingUpdate = true
+                                        updater.downloadApk(url) { p -> downloadProgress = p }
+                                            .onSuccess { file ->
+                                                isDownloadingUpdate = false
+                                                updater.launchApkInstaller(file)
+                                            }
+                                            .onFailure { err ->
+                                                isDownloadingUpdate = false
+                                                Toast.makeText(context, err.message ?: "Gagal mengunduh APK", Toast.LENGTH_SHORT).show()
+                                            }
+                                    }
+                                },
+                                onDismiss = { updateBannerDismissed = true }
+                            )
                         }
+                    }
+                }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CircleIconAction(
-                                icon = Icons.Rounded.Search,
-                                tint = if (showSearchBar) PxColors.DirectPlayGreen else PxColors.TextPrimary
-                            ) {
-                                showSearchBar = !showSearchBar
-                                if (!showSearchBar) searchQuery = ""
-                            }
-                            CircleIconAction(
-                                icon = Icons.AutoMirrored.Rounded.Sort,
-                                tint = PxColors.TextPrimary
-                            ) { showSortDialog = true }
-                            if (activeFolder != null || browserSegment == 1) {
-                                CircleIconAction(
-                                    icon = if (isGridView) Icons.Rounded.ViewAgenda else Icons.Rounded.GridView,
-                                    tint = PxColors.TextPrimary
-                                ) { isGridView = !isGridView }
-                            } else {
-                                CircleIconAction(
-                                    icon = Icons.Rounded.Refresh,
-                                    tint = PxColors.TextPrimary
-                                ) {
+                // MAIN TAB CONTENT
+                Box(modifier = Modifier.weight(1f)) {
+                    when (activeTab) {
+                        TAB_LOCAL -> {
+                            LocalLibraryPane(
+                                snapshot = snapshot,
+                                localVideos = localVideos,
+                                isScanning = isScanning,
+                                localSegment = localSegment,
+                                onSelectSegment = { localSegment = it },
+                                openedFolderName = openedFolderName,
+                                onOpenFolder = { openedFolderName = it },
+                                showSearchBar = showSearchBar,
+                                onToggleSearchBar = {
+                                    showSearchBar = !showSearchBar
+                                    if (!showSearchBar) searchQuery = ""
+                                },
+                                searchQuery = searchQuery,
+                                onSearchQueryChange = { searchQuery = it },
+                                isGridView = isGridView,
+                                onToggleGridView = { isGridView = !isGridView },
+                                onOpenSortDialog = { showSortDialog = true },
+                                onOpenStreamDialog = { showStreamDialog = true },
+                                onRefreshLocal = {
                                     scope.launch {
                                         isScanning = true
                                         localVideos = localRepo.scanVideos()
                                         isScanning = false
                                     }
-                                }
-                            }
-                        }
-                    }
-
-                    // IN-FLOW FLOATING UPDATE BANNER (100% Identik PX-Clone)
-                    AnimatedVisibility(
-                        visible = availableRelease != null && !updateBannerDismissed,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut()
-                    ) {
-                        availableRelease?.let { rel ->
-                            Column {
-                                Spacer(modifier = Modifier.height(12.dp))
-                                FloatingUpdateBanner(
-                                    release = rel,
-                                    isDownloading = isDownloadingUpdate,
-                                    downloadProgress = downloadProgress,
-                                    onUpdateClick = {
-                                        val url = rel.apkDownloadUrl ?: return@FloatingUpdateBanner
-                                        scope.launch {
-                                            isDownloadingUpdate = true
-                                            updater.downloadApk(url) { p -> downloadProgress = p }
-                                                .onSuccess { file ->
-                                                    isDownloadingUpdate = false
-                                                    updater.launchApkInstaller(file)
-                                                }
-                                                .onFailure { err ->
-                                                    isDownloadingUpdate = false
-                                                    Toast.makeText(context, err.message ?: "Gagal mengunduh APK", Toast.LENGTH_SHORT).show()
-                                                }
-                                        }
-                                    },
-                                    onDismiss = { updateBannerDismissed = true }
-                                )
-                            }
-                        }
-                    }
-
-                    // Collapsible Search Bar ala PX-Clone
-                    AnimatedVisibility(
-                        visible = showSearchBar,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut()
-                    ) {
-                        Column {
-                            Spacer(modifier = Modifier.height(12.dp))
-                            OutlinedTextField(
-                                value = searchQuery,
-                                onValueChange = { searchQuery = it },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
-                                placeholder = { Text("Cari folder atau judul video...", color = PxColors.TextMuted) },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.Search, contentDescription = null, tint = PxColors.TextMuted)
                                 },
-                                trailingIcon = {
-                                    if (searchQuery.isNotEmpty()) {
-                                        IconButton(onClick = { searchQuery = "" }) {
-                                            Icon(Icons.Rounded.Close, contentDescription = null, tint = PxColors.TextMuted)
-                                        }
+                                onRequestPermission = onRequestPermission,
+                                dismissedResumeKey = dismissedResumeKey,
+                                onDismissResume = { key -> dismissedResumeKey = key },
+                                onPlayHistoryEntry = { entry ->
+                                    onPlayMedia(
+                                        PlayRequest(
+                                            title = entry.title,
+                                            uri = Uri.parse(entry.uri),
+                                            mediaKey = entry.mediaKey,
+                                            sourceType = entry.sourceType,
+                                            startPosMs = entry.positionMs
+                                        )
+                                    )
+                                },
+                                onPlayLocalVideo = { video, listContext, fromStart, overrideDec, bgOnly ->
+                                    val historyMap = snapshot.history.associateBy { it.mediaKey }
+                                    val savedPos = if (fromStart || !snapshot.settings.autoResume) 0L else {
+                                        val prev = historyMap[video.mediaKey]
+                                        if (prev != null && video.durationMs > 0L && prev.positionMs < (video.durationMs * 95 / 100)) {
+                                            prev.positionMs
+                                        } else 0L
+                                    }
+                                    val idx = listContext.indexOfFirst { it.mediaKey == video.mediaKey }.coerceAtLeast(0)
+                                    onPlayMedia(
+                                        PlayRequest(
+                                            title = video.cleanTitle,
+                                            uri = video.uri,
+                                            mediaKey = video.mediaKey,
+                                            sourceType = "LOCAL",
+                                            startPosMs = savedPos,
+                                            overrideDecoder = overrideDec,
+                                            forceBackgroundPlay = bgOnly,
+                                            playlistUris = listContext.map { it.uri.toString() },
+                                            playlistTitles = listContext.map { it.cleanTitle },
+                                            playlistKeys = listContext.map { it.mediaKey },
+                                            playlistIndex = idx
+                                        )
+                                    )
+                                },
+                                onOpenVideoMenu = { selectedVideoForMenu = it }
+                            )
+                        }
+
+                        TAB_JELLYFIN -> {
+                            JellyfinLibraryScreen(
+                                accounts = snapshot.jellyfinAccounts,
+                                activeAccount = snapshot.activeJellyfinAccount,
+                                deviceId = snapshot.deviceId,
+                                defaultStreamMode = snapshot.settings.jellyfinStreamMode,
+                                defaultBitrateMbps = snapshot.settings.transcodeMaxBitrateMbps,
+                                onAccountAdded = { newAcc ->
+                                    snapshot = store.upsertJellyfinAccount(newAcc)
+                                    Toast.makeText(context, "Terhubung ke ${newAcc.serverName}", Toast.LENGTH_SHORT).show()
+                                },
+                                onSelectAccount = { accId ->
+                                    snapshot = store.selectJellyfinAccount(accId)
+                                },
+                                onRemoveAccount = { accId ->
+                                    snapshot = store.removeJellyfinAccount(accId)
+                                },
+                                onUpdateDefaultStreamMode = { mode, mbps ->
+                                    snapshot = store.updateSettings {
+                                        it.copy(jellyfinStreamMode = mode, transcodeMaxBitrateMbps = mbps)
                                     }
                                 },
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = PxColors.Surface,
-                                    unfocusedContainerColor = PxColors.Surface,
-                                    focusedBorderColor = PxColors.Primary,
-                                    unfocusedBorderColor = PxColors.Border,
-                                    focusedTextColor = PxColors.TextPrimary,
-                                    unfocusedTextColor = PxColors.TextPrimary
-                                )
-                            )
-                        }
-                    }
+                                onLaunchPlayback = { payload: JellyfinPlayPayload ->
+                                    val hasEpisodePlaylist = payload.episodePlaylistIds.size > 1
+                                    val epUris = if (hasEpisodePlaylist) {
+                                        payload.episodePlaylistIds.mapIndexed { idx, id ->
+                                            if (idx == payload.episodeIndex) payload.resolved.streamUrl else "jellyfin://$id"
+                                        }
+                                    } else emptyList()
+                                    val epKeys = if (hasEpisodePlaylist) {
+                                        payload.episodePlaylistIds.map { "jf:$it" }
+                                    } else emptyList()
 
-                    // Segmented Switcher (hanya di root, sembunyi saat sedang masuk ke dalam 1 folder)
-                    if (activeFolder == null) {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Surface(
-                            color = PxColors.Surface,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, PxColors.Border),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                SegmentedTabItem(
-                                    label = "Folder (${folders.size})",
-                                    selected = browserSegment == 0,
-                                    modifier = Modifier.weight(1f)
-                                ) { browserSegment = 0 }
-                                SegmentedTabItem(
-                                    label = "Semua Video (${sortedVideos.size})",
-                                    selected = browserSegment == 1,
-                                    modifier = Modifier.weight(1f)
-                                ) { browserSegment = 1 }
-                                SegmentedTabItem(
-                                    label = "Jaringan",
-                                    selected = browserSegment == 2,
-                                    modifier = Modifier.weight(1f)
-                                ) { browserSegment = 2 }
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-                }
-
-                // MAIN CONTENT AREA
-                Box(modifier = Modifier.weight(1f)) {
-                    when {
-                        activeFolder != null -> {
-                            MxVideoCollectionView(
-                                videos = activeFolder.videos,
-                                historyMap = historyMap,
-                                isGridView = isGridView,
-                                onRequestPermission = onRequestPermission,
-                                onVideoClick = { v -> playVideoFromList(v, activeFolder.videos) },
-                                onVideoMenuClick = { v -> selectedVideoForMenu = v }
-                            )
-                        }
-                        browserSegment == 0 -> {
-                            MxFolderListView(
-                                folders = folders,
-                                historyMap = historyMap,
-                                isScanning = isScanning,
-                                onRequestPermission = onRequestPermission,
-                                onOpenFolder = { folder -> openedFolderName = folder.name }
-                            )
-                        }
-                        browserSegment == 1 -> {
-                            MxVideoCollectionView(
-                                videos = sortedVideos,
-                                historyMap = historyMap,
-                                isGridView = isGridView,
-                                onRequestPermission = onRequestPermission,
-                                onVideoClick = { v -> playVideoFromList(v, sortedVideos) },
-                                onVideoMenuClick = { v -> selectedVideoForMenu = v }
-                            )
-                        }
-                        else -> {
-                            MxNetworkAndJellyfinView(
-                                recentStreams = snapshot.recentStreams,
-                                jellyfinUrl = snapshot.settings.jellyfinServerUrl,
-                                jellyfinPolicy = snapshot.settings.jellyfinPolicy,
-                                bitrateMbps = snapshot.settings.transcodeMaxBitrateMbps,
-                                onOpenStreamDialog = { showStreamDialog = true },
-                                onPlayStreamUrl = { url ->
-                                    snapshot = store.addRecentStream(url)
-                                    val name = url.substringAfterLast('/').substringBefore('?').ifBlank { "Stream Jaringan" }
                                     onPlayMedia(
                                         PlayRequest(
-                                            title = name,
-                                            uri = Uri.parse(url),
-                                            mediaKey = "url:${url.hashCode()}",
-                                            sourceType = "STREAM",
-                                            startPosMs = 0L
+                                            title = payload.title,
+                                            uri = Uri.parse(payload.resolved.streamUrl),
+                                            mediaKey = "jf:${payload.itemId}",
+                                            sourceType = "JELLYFIN",
+                                            startPosMs = payload.startPositionMs,
+                                            jellyfinItemId = payload.itemId,
+                                            jellyfinMediaSourceId = payload.resolved.mediaSourceId,
+                                            jellyfinPlaySessionId = payload.resolved.playSessionId,
+                                            jellyfinBadge = payload.resolved.badgeLabel,
+                                            playlistUris = epUris,
+                                            playlistTitles = payload.episodePlaylistTitles,
+                                            playlistKeys = epKeys,
+                                            playlistJellyfinIds = payload.episodePlaylistIds,
+                                            playlistIndex = payload.episodeIndex
                                         )
-                                    )
-                                },
-                                onSaveJellyfinUrl = { newUrl ->
-                                    snapshot = store.updateSettings { it.copy(jellyfinServerUrl = newUrl) }
-                                    Toast.makeText(context, "Server Jellyfin disimpan", Toast.LENGTH_SHORT).show()
-                                },
-                                onOpenSettings = { currentRoute = "SETTINGS" }
-                            )
-                        }
-                    }
-
-                    // MX PLAYER FLOATING RESUME BUTTON (Pojok Kanan Bawah)
-                    val latestHistory = snapshot.history.firstOrNull()
-                    if (latestHistory != null && browserSegment != 2) {
-                        Surface(
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(end = 16.dp, bottom = 14.dp)
-                                .shadow(10.dp, RoundedCornerShape(999.dp))
-                                .clip(RoundedCornerShape(999.dp))
-                                .clickable {
-                                    onPlayMedia(
-                                        PlayRequest(
-                                            title = latestHistory.title,
-                                            uri = Uri.parse(latestHistory.uri),
-                                            mediaKey = latestHistory.mediaKey,
-                                            sourceType = latestHistory.sourceType,
-                                            startPosMs = latestHistory.positionMs
-                                        )
-                                    )
-                                },
-                            color = PxColors.Primary,
-                            shape = RoundedCornerShape(999.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(start = 12.dp, end = 14.dp, top = 9.dp, bottom = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PlayArrow,
-                                    contentDescription = "Lanjutkan",
-                                    tint = PxColors.OnPrimary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Column {
-                                    Text(
-                                        text = latestHistory.title,
-                                        color = PxColors.OnPrimary,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.width(120.dp)
-                                    )
-                                    Text(
-                                        text = "Lanjut • ${formatShortTime(latestHistory.positionMs)}",
-                                        color = PxColors.OnPrimary.copy(alpha = 0.72f),
-                                        fontSize = 9.5.sp,
-                                        fontWeight = FontWeight.SemiBold
                                     )
                                 }
-                            }
+                            )
+                        }
+
+                        else -> {
+                            SettingsScreen(
+                                settings = snapshot.settings,
+                                historyCount = snapshot.history.size,
+                                isCheckingUpdate = isCheckingUpdate,
+                                updateStatusMessage = updateStatusMessage,
+                                onUpdateSettings = { newSettings ->
+                                    snapshot = store.updateSettings { newSettings }
+                                    if (newSettings.defaultLocalView == "ALL_VIDEOS" && openedFolderName == null) {
+                                        localSegment = 1
+                                    } else if (newSettings.defaultLocalView == "FOLDERS" && openedFolderName == null) {
+                                        localSegment = 0
+                                    }
+                                },
+                                onResetSettings = {
+                                    snapshot = store.resetSettings()
+                                    Toast.makeText(context, "Setelan dikembalikan ke default", Toast.LENGTH_SHORT).show()
+                                },
+                                onClearHistory = {
+                                    snapshot = store.clearHistory()
+                                    Toast.makeText(context, "Riwayat tontonan dibersihkan", Toast.LENGTH_SHORT).show()
+                                },
+                                onCheckUpdate = {
+                                    scope.launch {
+                                        isCheckingUpdate = true
+                                        updateStatusMessage = "Memeriksa rilis terbaru di GitHub..."
+                                        updater.checkLatestRelease()
+                                            .onSuccess { info ->
+                                                isCheckingUpdate = false
+                                                if (info.isNewerThanCurrent && info.apkDownloadUrl != null) {
+                                                    availableRelease = info
+                                                    updateBannerDismissed = false
+                                                    updateStatusMessage = "Versi baru ${info.tagName} tersedia!"
+                                                    activeTab = if (snapshot.settings.preferredSource == MediaSourceMode.JELLYFIN) {
+                                                        TAB_JELLYFIN
+                                                    } else TAB_LOCAL
+                                                } else {
+                                                    updateStatusMessage = "Sudah versi terbaru (v${BuildConfig.VERSION_NAME})"
+                                                }
+                                            }
+                                            .onFailure { err ->
+                                                isCheckingUpdate = false
+                                                updateStatusMessage = err.message ?: "Gagal memeriksa pembaruan"
+                                            }
+                                    }
+                                }
+                            )
                         }
                     }
                 }
 
-                // BOTTOM BAR ALA PX-CLONE (Pustaka | Tombol Tengah Stream URL | Setelan)
+                // BOTTOM NAVIGATION BAR 100% SIMETRIS (Lokal | Jellyfin | Setelan)
                 HorizontalDivider(color = PxColors.Border, thickness = 1.dp)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(PxColors.NavBarBg)
-                        .padding(horizontal = 24.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable {
-                                openedFolderName = null
-                                browserSegment = 0
-                            }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    PxBottomNavItem(
+                        label = "Lokal",
+                        icon = Icons.Rounded.Folder,
+                        selected = activeTab == TAB_LOCAL,
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.VideoLibrary,
-                            contentDescription = "Pustaka",
-                            tint = if (browserSegment != 2) PxColors.TextPrimary else PxColors.TextMuted,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "Pustaka (${localVideos.size})",
-                            fontSize = 12.sp,
-                            fontWeight = if (browserSegment != 2) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (browserSegment != 2) PxColors.TextPrimary else PxColors.TextMuted
-                        )
-                    }
-
-                    // Tombol Aksi Tengah Putih Khas PX-Clone (Stream URL Cepat)
-                    Surface(
-                        modifier = Modifier
-                            .size(width = 52.dp, height = 38.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { showStreamDialog = true },
-                        color = PxColors.Primary,
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Link,
-                                contentDescription = "Putar Stream URL",
-                                tint = PxColors.OnPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
+                        if (activeTab == TAB_LOCAL) {
+                            openedFolderName = null
+                        } else {
+                            activeTab = TAB_LOCAL
                         }
                     }
 
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { currentRoute = "SETTINGS" }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    PxBottomNavItem(
+                        label = "Jellyfin",
+                        icon = Icons.Rounded.Dns,
+                        selected = activeTab == TAB_JELLYFIN,
+                        badgeDot = snapshot.activeJellyfinAccount != null,
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Settings,
-                            contentDescription = "Setelan",
-                            tint = PxColors.TextSecondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "Setelan",
-                            fontSize = 12.sp,
-                            color = PxColors.TextSecondary
-                        )
+                        activeTab = TAB_JELLYFIN
+                    }
+
+                    PxBottomNavItem(
+                        label = "Setelan",
+                        icon = Icons.Rounded.Settings,
+                        selected = activeTab == TAB_SETTINGS,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        activeTab = TAB_SETTINGS
                     }
                 }
             }
         }
 
-        // DIALOG URUTKAN (MX PLAYER SORT)
+        // DIALOG URUTKAN VIDEO LOKAL
         if (showSortDialog) {
             Dialog(onDismissRequest = { showSortDialog = false }) {
                 Surface(
@@ -733,7 +535,12 @@ fun PxPlayerApp(
                     border = BorderStroke(1.dp, PxColors.Border)
                 ) {
                     Column(modifier = Modifier.padding(20.dp)) {
-                        Text("Urutkan Video", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = PxColors.TextPrimary)
+                        Text(
+                            text = "Urutkan Video Lokal",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = PxColors.TextPrimary
+                        )
                         Spacer(modifier = Modifier.height(12.dp))
                         Surface(
                             color = PxColors.SurfaceElevated,
@@ -781,13 +588,12 @@ fun PxPlayerApp(
             }
         }
 
-        // DIALOG ALIRAN JARINGAN (MX NETWORK STREAM)
+        // DIALOG STREAM URL CEPAT (HTTP / HLS / MKV)
         if (showStreamDialog) {
             NetworkStreamDialog(
                 onDismiss = { showStreamDialog = false },
                 onPlayUrl = { url ->
                     showStreamDialog = false
-                    snapshot = store.addRecentStream(url)
                     val name = url.substringAfterLast('/').substringBefore('?').ifBlank { "Stream Jaringan" }
                     onPlayMedia(
                         PlayRequest(
@@ -802,10 +608,39 @@ fun PxPlayerApp(
             )
         }
 
-        // DIALOG MENU OPSI VIDEO (⋮) ALA PX-CLONE
+        // DIALOG OPSI VIDEO LOKAL (⋮)
         selectedVideoForMenu?.let { video ->
-            val currentList = activeFolder?.videos ?: sortedVideos
+            val historyMap = remember(snapshot.history) { snapshot.history.associateBy { it.mediaKey } }
+            val currentList = remember(openedFolderName, localVideos) {
+                if (openedFolderName != null) localVideos.filter { it.folderName == openedFolderName } else localVideos
+            }
             val hasHistory = historyMap.containsKey(video.mediaKey)
+
+            fun launchWithOptions(fromStart: Boolean = false, overrideDec: DecoderMode? = null, bgOnly: Boolean = false) {
+                val savedPos = if (fromStart || !snapshot.settings.autoResume) 0L else {
+                    val prev = historyMap[video.mediaKey]
+                    if (prev != null && video.durationMs > 0L && prev.positionMs < (video.durationMs * 95 / 100)) {
+                        prev.positionMs
+                    } else 0L
+                }
+                val idx = currentList.indexOfFirst { it.mediaKey == video.mediaKey }.coerceAtLeast(0)
+                onPlayMedia(
+                    PlayRequest(
+                        title = video.cleanTitle,
+                        uri = video.uri,
+                        mediaKey = video.mediaKey,
+                        sourceType = "LOCAL",
+                        startPosMs = savedPos,
+                        overrideDecoder = overrideDec,
+                        forceBackgroundPlay = bgOnly,
+                        playlistUris = currentList.map { it.uri.toString() },
+                        playlistTitles = currentList.map { it.cleanTitle },
+                        playlistKeys = currentList.map { it.mediaKey },
+                        playlistIndex = idx
+                    )
+                )
+            }
+
             Dialog(onDismissRequest = { selectedVideoForMenu = null }) {
                 Surface(
                     color = PxColors.Surface,
@@ -820,6 +655,7 @@ fun PxPlayerApp(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
+                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = "${video.folderName} • ${video.durationLabel} • ${video.sizeLabel}",
                             fontSize = 11.sp,
@@ -835,22 +671,22 @@ fun PxPlayerApp(
                             Column {
                                 QuickActionRow("Putar dari Awal") {
                                     selectedVideoForMenu = null
-                                    playVideoFromList(video, currentList, fromStart = true)
+                                    launchWithOptions(fromStart = true)
                                 }
                                 HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = PxColors.Divider)
                                 QuickActionRow("Putar dengan Dekoder HW+") {
                                     selectedVideoForMenu = null
-                                    playVideoFromList(video, currentList, overrideDec = DecoderMode.HW_PLUS)
+                                    launchWithOptions(overrideDec = DecoderMode.HW_PLUS)
                                 }
                                 HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = PxColors.Divider)
                                 QuickActionRow("Putar dengan Dekoder SW (Software)") {
                                     selectedVideoForMenu = null
-                                    playVideoFromList(video, currentList, overrideDec = DecoderMode.SW)
+                                    launchWithOptions(overrideDec = DecoderMode.SW)
                                 }
                                 HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = PxColors.Divider)
                                 QuickActionRow("Putar Audio di Latar Belakang") {
                                     selectedVideoForMenu = null
-                                    playVideoFromList(video, currentList, bgOnly = true)
+                                    launchWithOptions(bgOnly = true)
                                 }
                                 HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = PxColors.Divider)
                                 QuickActionRow("Properti & Detail Berkas") {
@@ -871,7 +707,7 @@ fun PxPlayerApp(
             }
         }
 
-        // DIALOG PROPERTI BERKAS (MX PLAYER PROPERTIES)
+        // DIALOG PROPERTI BERKAS LOKAL
         selectedVideoForProps?.let { video ->
             Dialog(onDismissRequest = { selectedVideoForProps = null }) {
                 Surface(
@@ -880,7 +716,12 @@ fun PxPlayerApp(
                     border = BorderStroke(1.dp, PxColors.Border)
                 ) {
                     Column(modifier = Modifier.padding(20.dp)) {
-                        Text("Properti Media", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = PxColors.TextPrimary)
+                        Text(
+                            text = "Properti Media",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = PxColors.TextPrimary
+                        )
                         Spacer(modifier = Modifier.height(12.dp))
                         Surface(
                             color = PxColors.Background,
@@ -892,7 +733,11 @@ fun PxPlayerApp(
                                 PropLine("Berkas", video.title)
                                 PropLine("Folder", video.relativePath)
                                 PropLine("Format", video.extensionLabel)
-                                PropLine("Resolusi", if (video.width > 0) "${video.width} × ${video.height} (${video.resolutionLabel})" else video.resolutionLabel.ifBlank { "-" })
+                                PropLine(
+                                    "Resolusi",
+                                    if (video.width > 0) "${video.width} × ${video.height} (${video.resolutionLabel})"
+                                    else video.resolutionLabel.ifBlank { "-" }
+                                )
                                 PropLine("Durasi", video.durationLabel)
                                 PropLine("Ukuran", "${video.sizeLabel} (${video.sizeBytes} byte)")
                                 if (video.dateLabel.isNotBlank()) PropLine("Diubah", video.dateLabel)
@@ -915,11 +760,671 @@ fun PxPlayerApp(
     }
 }
 
+/**
+ * Layar awal pemilih sumber pustaka (Lokal vs Server Jellyfin).
+ */
+@Composable
+private fun OnboardingSourceChooserScreen(
+    localVideoCount: Int,
+    savedJellyfinServerName: String?,
+    onSelectSource: (MediaSourceMode, Boolean) -> Unit
+) {
+    var rememberDefault by remember { mutableStateOf(true) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(PxColors.Background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 22.dp, vertical = 20.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.Center),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            PxPlayerLogoBox(boxSize = 84.dp, cornerRadius = 20.dp)
+            Spacer(modifier = Modifier.height(20.dp))
+            Text(
+                text = "Pilih Sumber Pustaka",
+                fontSize = 23.sp,
+                fontWeight = FontWeight.Bold,
+                color = PxColors.TextPrimary,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Setiap sumber memiliki daftar pustakanya sendiri. Kamu tetap bisa berpindah kapan saja lewat tab bawah.",
+                fontSize = 12.5.sp,
+                color = PxColors.TextSecondary,
+                textAlign = TextAlign.Center,
+                lineHeight = 18.sp
+            )
+
+            Spacer(modifier = Modifier.height(26.dp))
+
+            // Kartu 1: Pustaka Lokal
+            SourceOptionCard(
+                icon = Icons.Rounded.Folder,
+                iconTint = PxColors.Primary,
+                title = "Penyimpanan Lokal",
+                badge = if (localVideoCount > 0) "$localVideoCount VIDEO" else "PERANGKAT",
+                badgeColor = PxColors.DirectPlayGreen,
+                description = "Jelajahi seluruh folder & berkas video di perangkatmu ala MX Player dengan dekoder HW+.",
+                onClick = { onSelectSource(MediaSourceMode.LOCAL, rememberDefault) }
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Kartu 2: Server Jellyfin
+            SourceOptionCard(
+                icon = Icons.Rounded.Dns,
+                iconTint = PxColors.DirectPlayGreen,
+                title = "Server Jellyfin",
+                badge = savedJellyfinServerName?.uppercase() ?: "NATIVE API",
+                badgeColor = PxColors.DirectPlayGreen,
+                description = "Buka koleksi film, anime & serial dari server Jellyfin pribadimu (Direct Play / Transcode).",
+                onClick = { onSelectSource(MediaSourceMode.JELLYFIN, rememberDefault) }
+            )
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            // Toggle ingat pilihan
+            Surface(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable { rememberDefault = !rememberDefault },
+                color = PxColors.Surface,
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(1.dp, PxColors.Border)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        modifier = Modifier.size(18.dp),
+                        shape = RoundedCornerShape(5.dp),
+                        color = if (rememberDefault) PxColors.Primary else Color.Transparent,
+                        border = BorderStroke(1.5.dp, if (rememberDefault) PxColors.Primary else PxColors.Border)
+                    ) {
+                        if (rememberDefault) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = PxColors.OnPrimary,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = "Jadikan pustaka utama saat aplikasi dibuka",
+                        fontSize = 12.sp,
+                        color = PxColors.TextSecondary,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SourceOptionCard(
+    icon: ImageVector,
+    iconTint: Color,
+    title: String,
+    badge: String,
+    badgeColor: Color,
+    description: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick),
+        color = PxColors.Surface,
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, PxColors.Border)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                modifier = Modifier.size(48.dp),
+                color = PxColors.SurfaceElevated,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, PxColors.Border)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(24.dp))
+                }
+            }
+
+            Spacer(modifier = Modifier.width(14.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = title,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = PxColors.TextPrimary
+                    )
+                    MetaBadge(badge, badgeColor.copy(alpha = 0.16f), badgeColor)
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = description,
+                    fontSize = 11.5.sp,
+                    color = PxColors.TextMuted,
+                    lineHeight = 16.sp
+                )
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = PxColors.TextMuted,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun PxBottomNavItem(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    badgeDot: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = modifier
+            .height(42.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick),
+        color = if (selected) PxColors.SurfaceElevated else Color.Transparent,
+        shape = RoundedCornerShape(12.dp),
+        border = if (selected) BorderStroke(1.dp, PxColors.Border) else null
+    ) {
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = if (selected) PxColors.TextPrimary else PxColors.TextMuted,
+                    modifier = Modifier.size(18.dp)
+                )
+                if (badgeDot) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(PxColors.DirectPlayGreen)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(7.dp))
+            Text(
+                text = label,
+                fontSize = 12.5.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) PxColors.TextPrimary else PxColors.TextMuted,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+/**
+ * Pustaka Lokal MX Player (Folder-first + Semua Video + Kartu Resume Rapi Tanpa Menumpuk).
+ */
+@Composable
+private fun LocalLibraryPane(
+    snapshot: com.pratamax.pxplayer.core.storage.PxPlayerSnapshot,
+    localVideos: List<LocalVideoItem>,
+    isScanning: Boolean,
+    localSegment: Int,
+    onSelectSegment: (Int) -> Unit,
+    openedFolderName: String?,
+    onOpenFolder: (String?) -> Unit,
+    showSearchBar: Boolean,
+    onToggleSearchBar: () -> Unit,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    isGridView: Boolean,
+    onToggleGridView: () -> Unit,
+    onOpenSortDialog: () -> Unit,
+    onOpenStreamDialog: () -> Unit,
+    onRefreshLocal: () -> Unit,
+    onRequestPermission: () -> Unit,
+    dismissedResumeKey: String?,
+    onDismissResume: (String) -> Unit,
+    onPlayHistoryEntry: (WatchHistoryEntry) -> Unit,
+    onPlayLocalVideo: (LocalVideoItem, List<LocalVideoItem>, Boolean, DecoderMode?, Boolean) -> Unit,
+    onOpenVideoMenu: (LocalVideoItem) -> Unit
+) {
+    val historyMap = remember(snapshot.history) { snapshot.history.associateBy { it.mediaKey } }
+
+    val sortedVideos = remember(localVideos, snapshot.settings.sortOrder, searchQuery) {
+        val filtered = if (searchQuery.isBlank()) localVideos else {
+            localVideos.filter {
+                it.title.contains(searchQuery, ignoreCase = true) ||
+                    it.folderName.contains(searchQuery, ignoreCase = true)
+            }
+        }
+        when (snapshot.settings.sortOrder) {
+            SortOrderMode.DATE_DESC -> filtered.sortedByDescending { it.dateModifiedSec }
+            SortOrderMode.NAME_ASC -> filtered.sortedBy { it.cleanTitle.lowercase() }
+            SortOrderMode.SIZE_DESC -> filtered.sortedByDescending { it.sizeBytes }
+            SortOrderMode.DURATION_DESC -> filtered.sortedByDescending { it.durationMs }
+        }
+    }
+
+    val folders = remember(sortedVideos) {
+        sortedVideos
+            .groupBy { it.folderName }
+            .map { (name, items) ->
+                LocalVideoFolder(
+                    name = name,
+                    pathHint = items.firstOrNull()?.relativePath ?: name,
+                    videos = items
+                )
+            }
+            .sortedByDescending { it.latestModifiedSec }
+    }
+
+    val activeFolder = remember(openedFolderName, folders) {
+        openedFolderName?.let { target -> folders.firstOrNull { it.name == target } }
+    }
+
+    val latestLocalHistory = remember(snapshot.history, dismissedResumeKey) {
+        snapshot.history.firstOrNull {
+            it.sourceType != "JELLYFIN" &&
+                it.mediaKey != dismissedResumeKey &&
+                it.positionMs > 3_000L &&
+                (it.durationMs <= 0L || it.positionMs < (it.durationMs * 95 / 100))
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // HEADER PUSTAKA LOKAL
+        Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (activeFolder != null) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircleIconAction(
+                            icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                            tint = PxColors.TextPrimary
+                        ) { onOpenFolder(null) }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = activeFolder.name,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = PxColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${activeFolder.videos.size} video • ${activeFolder.totalSizeLabel}",
+                                fontSize = 11.5.sp,
+                                color = PxColors.TextSecondary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PxPlayerLogoBox(boxSize = 42.dp, cornerRadius = 11.dp, compact = true)
+                        Spacer(modifier = Modifier.width(11.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Pustaka Lokal",
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = PxColors.TextPrimary,
+                                maxLines = 1
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.5.dp)
+                                        .clip(CircleShape)
+                                        .background(if (localVideos.isNotEmpty()) PxColors.DirectPlayGreen else PxColors.TextMuted)
+                                )
+                                Text(
+                                    text = "${folders.size} folder • ${localVideos.size} video • ${snapshot.settings.decoderMode.name.replace("_", "+")}",
+                                    fontSize = 11.5.sp,
+                                    color = PxColors.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CircleIconAction(
+                        icon = Icons.Rounded.Search,
+                        tint = if (showSearchBar) PxColors.DirectPlayGreen else PxColors.TextPrimary,
+                        onClick = onToggleSearchBar
+                    )
+                    if (activeFolder == null) {
+                        CircleIconAction(
+                            icon = Icons.Rounded.Link,
+                            tint = PxColors.TextPrimary,
+                            onClick = onOpenStreamDialog
+                        )
+                    }
+                    CircleIconAction(
+                        icon = Icons.AutoMirrored.Rounded.Sort,
+                        tint = PxColors.TextPrimary,
+                        onClick = onOpenSortDialog
+                    )
+                    if (activeFolder != null || localSegment == 1) {
+                        CircleIconAction(
+                            icon = if (isGridView) Icons.Rounded.ViewAgenda else Icons.Rounded.GridView,
+                            tint = PxColors.TextPrimary,
+                            onClick = onToggleGridView
+                        )
+                    } else {
+                        CircleIconAction(
+                            icon = Icons.Rounded.Refresh,
+                            tint = PxColors.TextPrimary,
+                            onClick = onRefreshLocal
+                        )
+                    }
+                }
+            }
+
+            // Collapsible Search Bar
+            AnimatedVisibility(
+                visible = showSearchBar,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Column {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = onSearchQueryChange,
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        placeholder = { Text("Cari folder atau judul video lokal...", color = PxColors.TextMuted, fontSize = 13.sp) },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.Search, contentDescription = null, tint = PxColors.TextMuted, modifier = Modifier.size(18.dp))
+                        },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { onSearchQueryChange("") }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = null, tint = PxColors.TextMuted, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = PxColors.Surface,
+                            unfocusedContainerColor = PxColors.Surface,
+                            focusedBorderColor = PxColors.Primary,
+                            unfocusedBorderColor = PxColors.Border,
+                            focusedTextColor = PxColors.TextPrimary,
+                            unfocusedTextColor = PxColors.TextPrimary
+                        )
+                    )
+                }
+            }
+
+            // Segmented Switcher 2 Tab Simetris: Folder | Semua Video
+            if (activeFolder == null) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Surface(
+                    color = PxColors.Surface,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, PxColors.Border),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        SegmentedTabItem(
+                            label = "Folder (${folders.size})",
+                            selected = localSegment == 0,
+                            modifier = Modifier.weight(1f)
+                        ) { onSelectSegment(0) }
+
+                        SegmentedTabItem(
+                            label = "Semua Video (${sortedVideos.size})",
+                            selected = localSegment == 1,
+                            modifier = Modifier.weight(1f)
+                        ) { onSelectSegment(1) }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+
+        // DAFTAR FOLDER / VIDEO LOKAL
+        Box(modifier = Modifier.weight(1f)) {
+            val resumeBanner = if (activeFolder == null && searchQuery.isBlank()) latestLocalHistory else null
+
+            when {
+                activeFolder != null -> {
+                    MxVideoCollectionView(
+                        videos = activeFolder.videos,
+                        historyMap = historyMap,
+                        isGridView = isGridView,
+                        resumeEntry = null,
+                        onPlayResume = {},
+                        onDismissResume = {},
+                        onRequestPermission = onRequestPermission,
+                        onVideoClick = { v -> onPlayLocalVideo(v, activeFolder.videos, false, null, false) },
+                        onVideoMenuClick = onOpenVideoMenu
+                    )
+                }
+                localSegment == 0 -> {
+                    MxFolderListView(
+                        folders = folders,
+                        historyMap = historyMap,
+                        isScanning = isScanning,
+                        resumeEntry = resumeBanner,
+                        onPlayResume = onPlayHistoryEntry,
+                        onDismissResume = onDismissResume,
+                        onRequestPermission = onRequestPermission,
+                        onOpenFolder = { folder -> onOpenFolder(folder.name) }
+                    )
+                }
+                else -> {
+                    MxVideoCollectionView(
+                        videos = sortedVideos,
+                        historyMap = historyMap,
+                        isGridView = isGridView,
+                        resumeEntry = resumeBanner,
+                        onPlayResume = onPlayHistoryEntry,
+                        onDismissResume = onDismissResume,
+                        onRequestPermission = onRequestPermission,
+                        onVideoClick = { v -> onPlayLocalVideo(v, sortedVideos, false, null, false) },
+                        onVideoMenuClick = onOpenVideoMenu
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Kartu Lanjutkan Menonton in-flow (rapi, tidak menumpuk di atas daftar folder/video).
+ */
+@Composable
+private fun LocalResumeCard(
+    entry: WatchHistoryEntry,
+    onPlay: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val progress = if (entry.durationMs > 0L) {
+        (entry.positionMs.toFloat() / entry.durationMs.toFloat()).coerceIn(0.03f, 1f)
+    } else 0f
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onPlay),
+        color = PxColors.Surface,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, PxColors.Border)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 10.dp, top = 9.dp, bottom = 9.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(82.dp)
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(PxColors.SurfaceElevated)
+            ) {
+                if (entry.sourceType == "LOCAL") {
+                    VideoThumbnailBox(
+                        uri = Uri.parse(entry.uri),
+                        cacheKey = entry.mediaKey,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0x55000000)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        modifier = Modifier.size(24.dp),
+                        shape = CircleShape,
+                        color = PxColors.Primary
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = PxColors.OnPrimary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                }
+                if (progress > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .background(Color(0x99262626))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(progress)
+                                .height(3.dp)
+                                .background(PxColors.DirectPlayGreen)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.width(11.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "LANJUTKAN MENONTON",
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.5.sp,
+                    color = PxColors.DirectPlayGreen
+                )
+                Spacer(modifier = Modifier.height(1.dp))
+                Text(
+                    text = entry.title,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = PxColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val durText = if (entry.durationMs > 0L) {
+                    "${formatShortTime(entry.positionMs)} / ${formatShortTime(entry.durationMs)}"
+                } else formatShortTime(entry.positionMs)
+                Text(
+                    text = durText,
+                    fontSize = 11.sp,
+                    color = PxColors.TextMuted
+                )
+            }
+
+            IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Tutup",
+                    tint = PxColors.TextMuted,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun MxFolderListView(
     folders: List<LocalVideoFolder>,
     historyMap: Map<String, WatchHistoryEntry>,
     isScanning: Boolean,
+    resumeEntry: WatchHistoryEntry?,
+    onPlayResume: (WatchHistoryEntry) -> Unit,
+    onDismissResume: (String) -> Unit,
     onRequestPermission: () -> Unit,
     onOpenFolder: (LocalVideoFolder) -> Unit
 ) {
@@ -930,9 +1435,19 @@ private fun MxFolderListView(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 84.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        if (resumeEntry != null) {
+            item(key = "resume_local_card") {
+                LocalResumeCard(
+                    entry = resumeEntry,
+                    onPlay = { onPlayResume(resumeEntry) },
+                    onDismiss = { onDismissResume(resumeEntry.mediaKey) }
+                )
+            }
+        }
+
         items(folders, key = { it.name }) { folder ->
             val previewVideo = folder.videos.firstOrNull()
             val unwatchedNewCount = folder.videos.count { v ->
@@ -955,7 +1470,6 @@ private fun MxFolderListView(
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // MX Folder Thumbnail Stack Preview
                     Box(
                         modifier = Modifier
                             .width(74.dp)
@@ -1019,19 +1533,11 @@ private fun MxFolderListView(
                                 modifier = Modifier.weight(1f, fill = false)
                             )
                             if (unwatchedNewCount > 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(PxColors.DirectPlayGreen.copy(alpha = 0.18f))
-                                        .padding(horizontal = 5.dp, vertical = 1.dp)
-                                ) {
-                                    Text(
-                                        text = "$unwatchedNewCount BARU",
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = PxColors.DirectPlayGreen
-                                    )
-                                }
+                                MetaBadge(
+                                    text = "$unwatchedNewCount BARU",
+                                    bg = PxColors.DirectPlayGreen.copy(alpha = 0.18f),
+                                    fg = PxColors.DirectPlayGreen
+                                )
                             }
                         }
                         Spacer(modifier = Modifier.height(3.dp))
@@ -1062,6 +1568,9 @@ private fun MxVideoCollectionView(
     videos: List<LocalVideoItem>,
     historyMap: Map<String, WatchHistoryEntry>,
     isGridView: Boolean,
+    resumeEntry: WatchHistoryEntry?,
+    onPlayResume: (WatchHistoryEntry) -> Unit,
+    onDismissResume: (String) -> Unit,
     onRequestPermission: () -> Unit,
     onVideoClick: (LocalVideoItem) -> Unit,
     onVideoMenuClick: (LocalVideoItem) -> Unit
@@ -1074,11 +1583,20 @@ private fun MxVideoCollectionView(
     if (isGridView) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(2),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 84.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.fillMaxSize()
         ) {
+            if (resumeEntry != null) {
+                item(key = "resume_grid_card", span = { GridItemSpan(2) }) {
+                    LocalResumeCard(
+                        entry = resumeEntry,
+                        onPlay = { onPlayResume(resumeEntry) },
+                        onDismiss = { onDismissResume(resumeEntry.mediaKey) }
+                    )
+                }
+            }
             items(videos, key = { it.mediaKey }) { v ->
                 val saved = historyMap[v.mediaKey]
                 val progress = if (saved != null && v.durationMs > 0L) {
@@ -1095,10 +1613,19 @@ private fun MxVideoCollectionView(
         }
     } else {
         LazyColumn(
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 84.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxSize()
         ) {
+            if (resumeEntry != null) {
+                item(key = "resume_list_card") {
+                    LocalResumeCard(
+                        entry = resumeEntry,
+                        onPlay = { onPlayResume(resumeEntry) },
+                        onDismiss = { onDismissResume(resumeEntry.mediaKey) }
+                    )
+                }
+            }
             items(videos, key = { it.mediaKey }) { v ->
                 val saved = historyMap[v.mediaKey]
                 val progress = if (saved != null && v.durationMs > 0L) {
@@ -1139,7 +1666,6 @@ private fun MxVideoListRow(
                 .padding(start = 10.dp, top = 9.dp, bottom = 9.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Thumbnail 16:9 MX Style
             Box(
                 modifier = Modifier
                     .width(114.dp)
@@ -1327,165 +1853,6 @@ private fun MxVideoGridCard(
 }
 
 @Composable
-private fun MxNetworkAndJellyfinView(
-    recentStreams: List<String>,
-    jellyfinUrl: String,
-    jellyfinPolicy: JellyfinPolicyMode,
-    bitrateMbps: Int,
-    onOpenStreamDialog: () -> Unit,
-    onPlayStreamUrl: (String) -> Unit,
-    onSaveJellyfinUrl: (String) -> Unit,
-    onOpenSettings: () -> Unit
-) {
-    var jfInput by remember(jellyfinUrl) { mutableStateOf(jellyfinUrl) }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 40.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item {
-            Surface(
-                color = PxColors.Surface,
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, PxColors.Border),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.Link, null, tint = PxColors.Primary, modifier = Modifier.size(20.dp))
-                        Text("Aliran Jaringan (Network Stream)", style = MaterialTheme.typography.titleMedium, color = PxColors.TextPrimary)
-                    }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        "Putar langsung tautan video HTTP/HTTPS, HLS (.m3u8), DASH (.mpd), atau MKV/MP4 jarak jauh seperti MX Player.",
-                        fontSize = 11.5.sp,
-                        color = PxColors.TextMuted
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Button(
-                        onClick = onOpenStreamDialog,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = PxColors.Primary,
-                            contentColor = PxColors.OnPrimary
-                        )
-                    ) {
-                        Text("Masukkan URL Stream", fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-        }
-
-        item {
-            Surface(
-                color = PxColors.Surface,
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, PxColors.Border),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Rounded.Dns, null, tint = PxColors.DirectPlayGreen, modifier = Modifier.size(20.dp))
-                            Text("Server Jellyfin", style = MaterialTheme.typography.titleMedium, color = PxColors.TextPrimary)
-                        }
-                        val policyBadge = when (jellyfinPolicy) {
-                            JellyfinPolicyMode.DIRECT_PLAY_ONLY -> "DIRECT PLAY"
-                            JellyfinPolicyMode.SMART_AUTO -> "SMART AUTO"
-                            JellyfinPolicyMode.FORCE_TRANSCODE -> "TRANSCODE ${bitrateMbps}M"
-                        }
-                        val badgeColor = if (jellyfinPolicy == JellyfinPolicyMode.FORCE_TRANSCODE) PxColors.TranscodeAmber else PxColors.DirectPlayGreen
-                        MetaBadge(policyBadge, badgeColor.copy(alpha = 0.18f), badgeColor)
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        "Simpan alamat server Jellyfin dan ubah kebijakan Direct Play / Transcode kapan saja.",
-                        fontSize = 11.5.sp,
-                        color = PxColors.TextMuted
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = jfInput,
-                        onValueChange = { jfInput = it },
-                        placeholder = { Text("http://192.168.1.10:8096", color = PxColors.TextMuted, fontSize = 12.sp) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(11.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = PxColors.Background,
-                            unfocusedContainerColor = PxColors.Background,
-                            focusedBorderColor = PxColors.Primary,
-                            unfocusedBorderColor = PxColors.Border,
-                            focusedTextColor = PxColors.TextPrimary,
-                            unfocusedTextColor = PxColors.TextPrimary
-                        )
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = { onSaveJellyfinUrl(jfInput.trim()) },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = PxColors.SurfaceElevated,
-                                contentColor = PxColors.TextPrimary
-                            )
-                        ) { Text("Simpan Server", fontSize = 12.sp) }
-                        Button(
-                            onClick = onOpenSettings,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = PxColors.SurfaceElevated,
-                                contentColor = PxColors.TextPrimary
-                            )
-                        ) { Text("Atur Transcode", fontSize = 12.sp) }
-                    }
-                }
-            }
-        }
-
-        if (recentStreams.isNotEmpty()) {
-            item { SectionLabel("Riwayat Stream URL") }
-            items(recentStreams) { streamUrl ->
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onPlayStreamUrl(streamUrl) },
-                    color = PxColors.Surface,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, PxColors.Border)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(Icons.Rounded.History, null, tint = PxColors.TextMuted, modifier = Modifier.size(18.dp))
-                        Text(
-                            text = streamUrl,
-                            fontSize = 12.sp,
-                            color = PxColors.TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Icon(Icons.Rounded.PlayArrow, null, tint = PxColors.DirectPlayGreen, modifier = Modifier.size(18.dp))
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun NetworkStreamDialog(
     onDismiss: () -> Unit,
     onPlayUrl: (String) -> Unit
@@ -1505,7 +1872,7 @@ private fun NetworkStreamDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Aliran Jaringan", style = MaterialTheme.typography.headlineSmall, color = PxColors.TextPrimary)
+                    Text("Stream URL Langsung", style = MaterialTheme.typography.headlineSmall, color = PxColors.TextPrimary)
                     Surface(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
@@ -1527,7 +1894,7 @@ private fun NetworkStreamDialog(
                 }
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    "Masukkan URL jaringan untuk mulai memutar stream video",
+                    "Putar tautan video HTTP/HTTPS, HLS (.m3u8), DASH (.mpd), atau MKV/MP4 jarak jauh.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = PxColors.TextSecondary
                 )
@@ -1536,7 +1903,7 @@ private fun NetworkStreamDialog(
                 OutlinedTextField(
                     value = urlText,
                     onValueChange = { urlText = it },
-                    placeholder = { Text("https://example.com/live.m3u8", color = PxColors.TextMuted) },
+                    placeholder = { Text("https://example.com/stream.m3u8", color = PxColors.TextMuted) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
@@ -1607,7 +1974,8 @@ private fun EmptyMediaState(
             Text(
                 text = "Izinkan akses penyimpanan media agar PX-Player dapat menampilkan seluruh folder video di perangkatmu.",
                 fontSize = 12.sp,
-                color = PxColors.TextMuted
+                color = PxColors.TextMuted,
+                textAlign = TextAlign.Center
             )
             if (!isScanning) {
                 Spacer(modifier = Modifier.height(16.dp))
