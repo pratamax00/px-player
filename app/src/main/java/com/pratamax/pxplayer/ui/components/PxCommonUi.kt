@@ -33,30 +33,33 @@ import com.pratamax.pxplayer.core.updater.ReleaseInfo
 import com.pratamax.pxplayer.ui.theme.PxColors
 
 /**
- * Logo geometris PX identik PX-Clone + teks "PLAYER" tepat di bawahnya.
+ * Logo geometris PX 1:1 seragam antar produk PX + wordmark "PLAYER".
  */
 @Composable
 fun PxPlayerLogoBox(
-    boxWidth: Dp = 86.dp,
-    boxHeight: Dp = 96.dp,
+    boxSize: Dp = 92.dp,
     cornerRadius: Dp = 22.dp,
     compact: Boolean = false
 ) {
     Column(
         modifier = Modifier
-            .size(width = boxWidth, height = boxHeight)
+            .size(boxSize)
             .clip(RoundedCornerShape(cornerRadius))
             .background(Color.Black)
-            .border(1.dp, PxColors.Border, RoundedCornerShape(cornerRadius))
-            .padding(vertical = if (compact) 4.dp else 10.dp),
+            .border(1.dp, PxColors.Border, RoundedCornerShape(cornerRadius)),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Canvas(modifier = Modifier.size(width = if (compact) 26.dp else 58.dp, height = if (compact) 18.dp else 40.dp)) {
-            val sx = size.width / 60f
-            val sy = size.height / 42f
-            fun px(x: Float) = (x - 24f) * sx
-            fun py(y: Float) = (y - 33f) * sy
+        Canvas(
+            modifier = Modifier.size(
+                width = if (compact) 25.dp else 56.dp,
+                height = if (compact) 18.dp else 40.dp
+            )
+        ) {
+            val sx = size.width / 62f
+            val sy = size.height / 44f
+            fun px(x: Float) = (x - 23f) * sx
+            fun py(y: Float) = (y - 32f) * sy
 
             val pPath = Path().apply {
                 fillType = PathFillType.EvenOdd
@@ -102,13 +105,13 @@ fun PxPlayerLogoBox(
             drawPath(xTopWing, color = Color(0xFFD4D4D8))
             drawPath(xBotWing, color = Color(0xFFD4D4D8))
         }
-        Spacer(modifier = Modifier.height(if (compact) 2.dp else 8.dp))
+        Spacer(modifier = Modifier.height(if (compact) 2.dp else 6.dp))
         Text(
             text = "PLAYER",
             color = Color(0xFFD4D4D8),
-            fontSize = if (compact) 6.sp else 10.sp,
+            fontSize = if (compact) 5.5.sp else 9.5.sp,
             fontWeight = FontWeight.Bold,
-            letterSpacing = if (compact) 1.sp else 2.4.sp
+            letterSpacing = if (compact) 1.0.sp else 2.6.sp
         )
     }
 }

@@ -157,7 +157,7 @@ fun PxPlayerApp(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                PxPlayerLogoBox(boxWidth = 40.dp, boxHeight = 44.dp, cornerRadius = 10.dp, compact = true)
+                PxPlayerLogoBox(boxSize = 42.dp, cornerRadius = 11.dp, compact = true)
                 Column {
                     Text(
                         text = "PX-PLAYER",
