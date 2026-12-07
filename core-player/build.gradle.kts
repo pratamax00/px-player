@@ -32,7 +32,4 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-dash:$media3Version")
     api("androidx.media3:media3-ui:$media3Version")
     implementation("androidx.media3:media3-session:$media3Version")
-
-    // libmpv reactive Android wrapper (mpvKt ecosystem)
-    implementation("io.github.abdallahmehiz:mpv-android-lib:0.2.2")
 }
