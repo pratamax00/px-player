@@ -1,0 +1,64 @@
+# AGENTS.md — Panduan Agent untuk PX-Player
+
+File ini berisi aturan wajib bagi AI agent maupun kontributor yang bekerja di repo `pratamax00/px-player`.
+
+## 1. Lingkungan & Batas
+
+| Komponen | Spesifikasi |
+| :--- | :--- |
+| Platform | Android (`minSdk = 26`, `compileSdk = 35`, `targetSdk = 35`) |
+| Package Name | `com.pratamax.pxplayer` |
+| Bahasa & UI | Kotlin, Jetpack Compose, Material 3 |
+| Toolchain Build | JDK 21 (Temurin), Gradle `8.11.1+`, Android NDK (jika build native diperlukan) |
+| ABI | `arm64-v8a`, `armeabi-v7a` |
+| CI/CD | GitHub Actions tunggal di `.github/workflows/build.yml` |
+| Branch utama | `main`; tag rilis memakai format `vX.Y.Z` (mis. `v0.1.0`) |
+
+## 2. Batas Kode Proyek vs Library Pihak Ketiga
+
+- **Kode milik proyek**: seluruh modul Kotlin/Compose di `app/`, `core-player/`, `core-jellyfin/`, `core-sources/`, dan `core-storage/`.
+- **Ketergantungan pihak ketiga**: `androidx.media3`, `nextlib` (FFmpeg decoder), `mpv-android-lib` (`libmpv`), `jellyfin-sdk-kotlin`, dan library protokol jaringan (`smbj`, `sardine-android`, dll.) dikonsumsi sebagai dependensi Gradle — **jangan menyalin mentah source code repo referensi ke dalam proyek tanpa atribusi lisensi atau alasan kuat**.
+- **Aturan abstraksi**: lapisan UI (`app/`) **tidak boleh** memanggil API mentah `ExoPlayer`, `MPVLib`, atau `ApiClient` Jellyfin secara langsung; seluruh pemutaran wajib melalui `PxPlaybackEngine` dan seluruh akses sumber wajib melalui `MediaSourceResolver` / repository.
+
+## 3. Invarian Wajib
+
+1. **Keystore rilis PERMANEN**: build rilis di CI memakai secret `KEYSTORE_BASE64`. Jangan pernah mengganti, menghapus, atau mem-commit berkas `.jks`/`.keystore` ke repo agar update in-place lewat `GitHubUpdater` tidak terputus.
+2. **Kompatibilitas `schemaVersion`**: `PxPlayerStore` menggunakan `schemaVersion = 1`. Perubahan struktur JSON wajib menjaga backward-compatibility terhadap berkas cadangan `.pxplayer` versi lama.
+3. **Tema AMOLED `#000000` sebagai default**: pertahankan palet dasar keluarga PX (latar `#000000`, permukaan `#141414`, border `#262626`, CTA `#FFFFFF`, hijau `#22C55E` untuk status Direct Play / aktif, amber `#F59E0B` untuk status Transcode). Opsi tema/aksen kustom bersifat opsional di Setelan.
+4. **Kebijakan Jellyfin eksplisit**: jangan memaksa server melakukan transcode ketika pengguna memilih mode `Direct Play Only`. Jika media gagal diputar di Media3 pada mode `Direct Play Only`, tawarkan/alihkan ke `libmpv` — bukan diam-diam menurunkan ke transcode tanpa izin pengguna.
+5. **Kerahasiaan kredensial**: berkas backup `.pxplayer` **tidak boleh** mengekspor access token Jellyfin atau password SMB/WebDAV dalam teks polos tanpa persetujuan eksplisit (default: ekspor URL server & nama profil saja).
+6. **Sinkronisasi wajib UI ↔ FigCraft**: setiap perubahan desain UI di kode Compose **wajib** disinkronkan juga ke `design/px-player.figcraft` (layar terkait dan papan Component Kit & Design Tokens), diverifikasi lewat screenshot agar identik dengan kode, lalu diekspor ulang ke `design/preview.png`.
+7. **Kunci refresh rate & frame-rate matching**: antarmuka berjalan mulus di refresh rate tertinggi (120Hz/144Hz) secara senyap tanpa badge teks `120Hz`; saat pemutaran video dengan fitur *Auto Frame-Rate Matching* aktif, layar boleh menyesuaikan ke fps konten (24/25/30/60Hz) dan wajib kembali ke refresh rate tertinggi saat keluar dari player.
+
+## 4. Peta Struktur Proyek (Target)
+
+```text
+px-player/
+├── .github/workflows/build.yml   # Build & Release APK otomatis
+├── app/                          # Entry UI Compose, navigasi, tema AMOLED, GitHubUpdater
+├── core-player/                  # PxPlaybackEngine, Media3Engine, MpvEngine, Player OSD & Gestures
+├── core-jellyfin/                # Jellyfin SDK client, PlaybackPolicy, DeviceProfileBuilder, Sync
+├── core-sources/                 # Local MediaStore scanner, SMB/WebDAV/SFTP/URL resolver
+├── core-storage/                 # Room DB (history/resume/downloads) & PxPlayerStore (.pxplayer)
+├── design/                       # Aset FigCraft (px-player.figcraft, preview.png)
+└── docs/                         # Dokumentasi PRD, Arsitektur, ADR, Aturan Domain, Storage, Tasks
+```
+
+## 5. Alur Build & Rilis
+
+1. Naikkan `versionCode` dan `versionName` di `app/build.gradle.kts`.
+2. Catat perubahan pada `CHANGELOG.md` di bagian paling atas.
+3. Push ke branch `main` untuk memicu verifikasi build CI (`gradle :app:assembleRelease`).
+4. Buat dan push tag `vX.Y.Z` untuk menerbitkan GitHub Release berisi `PX-Player-vX.Y.Z.apk` secara otomatis.
+
+## 6. Aturan Commit & Changelog
+
+- Gunakan format Conventional Commits ringkas: `feat(vX.Y.Z): ...`, `fix(vX.Y.Z): ...`, `docs: ...`, atau `design: ...`.
+- Ikuti format `CHANGELOG.md`: heading `## [vX.Y.Z] — YYYY-MM-DD` diikuti daftar butir **tebal judul fitur:** penjelasan singkat berbahasa Indonesia.
+
+## 7. Yang Tidak Boleh Dilakukan
+
+- Jangan commit berkas `*.apk`, `*.aab`, `*.jks`, `*.keystore`, `keystore.properties`, atau folder `design/reff/`.
+- Jangan decompile atau membongkar APK pihak ketiga untuk menyalin kode.
+- Jangan menaruh logika bisnis playback atau HTTP call Jellyfin langsung di dalam Composable UI.
+- Jangan merusak kompatibilitas `Direct Play Only` dengan fallback transcode diam-diam.
