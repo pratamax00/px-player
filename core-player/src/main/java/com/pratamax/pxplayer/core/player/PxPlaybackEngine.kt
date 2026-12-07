@@ -29,8 +29,12 @@ data class PlayerUiState(
     val decoderMode: DecoderMode = DecoderMode.HW_PLUS,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
+    val isEnded: Boolean = false,
+    val isMuted: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
+    val videoWidth: Int = 0,
+    val videoHeight: Int = 0,
     val playbackSpeed: Float = 1.0f,
     val aspectMode: AspectRatioMode = AspectRatioMode.FIT,
     val volumeBoostPercent: Int = 100, // 0..200% khas MX Player
@@ -48,6 +52,7 @@ interface PxPlaybackEngine {
     fun play()
     fun pause()
     fun togglePlayPause()
+    fun setMuted(muted: Boolean)
     fun seekTo(positionMs: Long)
     fun seekBy(deltaMs: Long)
     fun setSpeed(speed: Float)

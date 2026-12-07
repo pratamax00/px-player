@@ -2,6 +2,13 @@
 
 Semua perubahan penting pada proyek ini dicatat dalam berkas ini.
 
+## [v0.2.0] — 2026-12-07
+
+- **Rombak Total Browser Pustaka ala MX Player (Folder-First):** Navigasi berbasis daftar folder dengan preview thumbnail, badge video `BARU`, masuk ke isi folder dengan `BackHandler`, pengurutan (*Terbaru / Nama / Ukuran / Durasi*), mode List & Grid, menu opsi `⋮` (*Putar dari Awal, Pilih Dekoder HW+/SW, Putar Latar Belakang, Properti Media*), serta tombol melayang **▶ Lanjutkan** di kanan bawah.
+- **Pengaturan Sistem, 4 Mode Tema & Floating Update Identik PX-Clone:** Halaman `SettingsScreen` baru yang kembar tema & struktur dengan `PX-Clone` (4 tema: `AMOLED #000000`, `Dark`, `Light`, `System`; dialog picker ber-swatch; tombol `?` penjelasan teknis; ekspor/pulihkan cadangan `.pxplayer`), ditambah `FloatingUpdateBanner` identik `PX-Clone` (ring `44dp` ikon `PX`, live MB progress, dan dialog changelog).
+- **Jendela Pemutar Video MX Player Sejati:** Playlist otomatis `⏮ Prev / ⏭ Next` satu folder, **geser horizontal untuk seek** dengan angka waktu besar di tengah (`01:14:22 [+00:45]`), **tekan & tahan jari `2.0x` cepat**, **cubit 2 jari untuk zoom `50%–250%`**, auto-PiP saat tekan Home, quick-bar yang bisa dilipat (`<`/`>`), dan HUD Brightness/Volume Boost 200% yang hanya muncul saat jari benar-benar menggeser.
+- **Sinkronisasi Desain FigCraft & Master Assets:** Memperbarui `design/px-player.figcraft`, `design/preview.png`, serta `px-master-assets/px-player/`.
+
 ## [v0.1.3] — 2026-12-07
 
 - **Presisi Centering Logo 1:1 `PX PLAYER`:** Menyelaraskan posisi monogram `PX` dan wordmark monoline `PLAYER` secara presisi (titik tengah tepat `x = 54.0` pada `ic_launcher_foreground.xml`, serta center horizontal/vertikal pada kotak 1:1 `92×92` & `42×42` di `design/px-player.figcraft`), sekaligus disinkronkan ke `px-master-assets`.

@@ -10,6 +10,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -36,7 +37,6 @@ class Media3Engine(private val context: Context) : PxPlaybackEngine {
             DecoderMode.HW -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
             DecoderMode.HW_PLUS -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
             DecoderMode.SW -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
-            DecoderMode.MPV -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
         }
         val renderersFactory = DefaultRenderersFactory(context).apply {
             setExtensionRendererMode(extMode)
@@ -54,11 +54,16 @@ class Media3Engine(private val context: Context) : PxPlaybackEngine {
             _state.update { it.copy(isPlaying = isPlaying) }
         }
 
+        override fun onVideoSizeChanged(videoSize: VideoSize) {
+            _state.update { it.copy(videoWidth = videoSize.width, videoHeight = videoSize.height) }
+        }
+
         override fun onPlaybackStateChanged(playbackState: Int) {
             val player = exoPlayer ?: return
             _state.update {
                 it.copy(
                     isBuffering = playbackState == Player.STATE_BUFFERING,
+                    isEnded = playbackState == Player.STATE_ENDED,
                     durationMs = player.duration.coerceAtLeast(0L)
                 )
             }
@@ -78,8 +83,17 @@ class Media3Engine(private val context: Context) : PxPlaybackEngine {
                     val label = fmt.label ?: lang.uppercase()
                     val selected = group.isTrackSelected(tIdx)
                     when (group.type) {
-                        C.TRACK_TYPE_AUDIO -> audios.add(MediaTrackInfo(id, "$label (${fmt.sampleMimeType?.substringAfter('/') ?: "audio"})", lang, selected))
-                        C.TRACK_TYPE_TEXT -> subs.add(MediaTrackInfo(id, label, lang, selected))
+                        C.TRACK_TYPE_AUDIO -> audios.add(
+                            MediaTrackInfo(
+                                id = id,
+                                label = "$label (${fmt.sampleMimeType?.substringAfter('/')?.uppercase() ?: "AUDIO"})",
+                                language = lang,
+                                isSelected = selected
+                            )
+                        )
+                        C.TRACK_TYPE_TEXT -> subs.add(
+                            MediaTrackInfo(id = id, label = label, language = lang, isSelected = selected)
+                        )
                     }
                 }
             }
@@ -87,7 +101,7 @@ class Media3Engine(private val context: Context) : PxPlaybackEngine {
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            _state.update { it.copy(errorMessage = error.localizedMessage ?: "Gagal memutar media") }
+            _state.update { it.copy(errorMessage = error.localizedMessage ?: "Gagal memutar berkas media") }
         }
     }
 
@@ -97,7 +111,7 @@ class Media3Engine(private val context: Context) : PxPlaybackEngine {
             loudnessEnhancer?.release()
             loudnessEnhancer = LoudnessEnhancer(audioSessionId).apply {
                 val boost = (_state.value.volumeBoostPercent - 100).coerceAtLeast(0)
-                setTargetGain(boost * 12) // hingga +1200 mB pada 200%
+                setTargetGain(boost * 12)
                 enabled = boost > 0
             }
         }
@@ -110,8 +124,10 @@ class Media3Engine(private val context: Context) : PxPlaybackEngine {
         _state.update {
             it.copy(
                 media = media,
-                activeEngine = if (decoderMode == DecoderMode.MPV) ActiveEngine.MPV else ActiveEngine.MEDIA3,
+                activeEngine = ActiveEngine.MEDIA3,
                 decoderMode = decoderMode,
+                isEnded = false,
+                isMuted = false,
                 errorMessage = null,
                 abLoopStartMs = null,
                 abLoopEndMs = null
@@ -139,9 +155,15 @@ class Media3Engine(private val context: Context) : PxPlaybackEngine {
         if (p.isPlaying) p.pause() else p.play()
     }
 
+    override fun setMuted(muted: Boolean) {
+        exoPlayer?.volume = if (muted) 0f else 1f
+        _state.update { it.copy(isMuted = muted) }
+    }
+
     override fun seekTo(positionMs: Long) {
         val p = exoPlayer ?: return
-        val clamped = positionMs.coerceIn(0L, p.duration.coerceAtLeast(0L))
+        val maxDur = p.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+        val clamped = positionMs.coerceIn(0L, maxDur)
         p.seekTo(clamped)
         _state.update { it.copy(positionMs = clamped) }
     }

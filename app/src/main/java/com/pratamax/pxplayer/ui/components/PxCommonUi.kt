@@ -1,5 +1,12 @@
 package com.pratamax.pxplayer.ui.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,20 +22,40 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import com.pratamax.pxplayer.BuildConfig
 import com.pratamax.pxplayer.core.updater.ReleaseInfo
 import com.pratamax.pxplayer.ui.theme.PxColors
 
@@ -46,7 +73,7 @@ fun PxPlayerLogoBox(
             .size(boxSize)
             .clip(RoundedCornerShape(cornerRadius))
             .background(Color.Black)
-            .border(1.dp, PxColors.Border, RoundedCornerShape(cornerRadius)),
+            .border(1.dp, Color(0xFF262626), RoundedCornerShape(cornerRadius)),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
@@ -118,17 +145,35 @@ fun PxPlayerLogoBox(
 
 @Composable
 fun PxSplashScreen() {
+    val infiniteTransition = rememberInfiniteTransition(label = "splash_pulse")
+    val pulseScale by infiniteTransition.animateFloat(
+        initialValue = 0.97f,
+        targetValue = 1.03f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 850, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulse_scale"
+    )
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(PxColors.Background)
-            .padding(32.dp)
+            .padding(horizontal = 32.dp, vertical = 48.dp)
     ) {
         Column(
             modifier = Modifier.align(Alignment.Center),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            PxPlayerLogoBox()
+            Box(
+                modifier = Modifier.graphicsLayer {
+                    scaleX = pulseScale
+                    scaleY = pulseScale
+                }
+            ) {
+                PxPlayerLogoBox()
+            }
             Spacer(modifier = Modifier.height(22.dp))
             Text(
                 text = "PX-PLAYER",
@@ -139,28 +184,36 @@ fun PxSplashScreen() {
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Dual Engine · Native Jellyfin Player",
-                fontSize = 13.sp,
+                text = "Pemutar Video Cepat & Ringan",
+                style = MaterialTheme.typography.bodyMedium,
                 color = PxColors.TextMuted
             )
         }
+
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 24.dp),
+                .fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             LinearProgressIndicator(
                 modifier = Modifier
-                    .width(120.dp)
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(2.dp)),
+                    .width(200.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(999.dp)),
                 color = PxColors.Primary,
-                trackColor = PxColors.Border
+                trackColor = PxColors.SurfaceElevated,
+                strokeCap = StrokeCap.Round
             )
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(12.dp))
             Text(
-                text = "Memuat mesin Media3 & MPV...",
+                text = "Memindai pustaka video...",
+                style = MaterialTheme.typography.labelMedium,
+                color = PxColors.TextMuted
+            )
+            Spacer(modifier = Modifier.height(22.dp))
+            Text(
+                text = "v${BuildConfig.VERSION_NAME}",
                 fontSize = 11.sp,
                 color = PxColors.TextMuted
             )
@@ -169,6 +222,69 @@ fun PxSplashScreen() {
 }
 
 @Composable
+fun SectionLabel(text: String) {
+    Text(
+        text = text.uppercase(),
+        fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.6.sp,
+        color = PxColors.TextMuted,
+        modifier = Modifier.padding(top = 16.dp, bottom = 8.dp, start = 4.dp)
+    )
+}
+
+@Composable
+fun CircleIconAction(
+    icon: ImageVector,
+    tint: Color = PxColors.TextPrimary,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .size(38.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        color = PxColors.Surface,
+        shape = CircleShape,
+        border = BorderStroke(1.dp, PxColors.Border)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+@Composable
+fun SegmentedTabItem(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = modifier
+            .height(34.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .clickable(onClick = onClick),
+        color = if (selected) PxColors.Primary else Color.Transparent,
+        shape = RoundedCornerShape(9.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (selected) PxColors.OnPrimary else PxColors.TextSecondary,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+/**
+ * Floating Update Notification Banner 100% identik PX-Clone (ring 44dp + PX box + live MB + Changelog Dialog).
+ */
+@Composable
 fun FloatingUpdateBanner(
     release: ReleaseInfo,
     isDownloading: Boolean,
@@ -176,70 +292,216 @@ fun FloatingUpdateBanner(
     onUpdateClick: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    Column(
+    val totalMb = remember(release.apkSizeBytes) { release.apkSizeBytes / 1_048_576f }
+    val downloadedMb = totalMb * downloadProgress
+    val subtitleText = when {
+        isDownloading && totalMb > 0f ->
+            "PX-Player ${release.tagName} • ${"%.1f / %.1f MB".format(downloadedMb, totalMb)}"
+        isDownloading ->
+            "PX-Player ${release.tagName} • ${(downloadProgress * 100).toInt()}%"
+        totalMb > 0f ->
+            "PX-Player ${release.tagName} • ${"%.1f MB".format(totalMb)}"
+        else ->
+            "PX-Player ${release.tagName}"
+    }
+
+    var showChangelogDialog by remember { mutableStateOf(false) }
+    val glowColor = if (PxColors.IsDark) Color(0x38FFFFFF) else Color(0x220F172A)
+
+    Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(PxColors.Surface)
-            .border(1.dp, PxColors.DirectPlayGreen.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
-            .padding(14.dp)
+            .shadow(
+                elevation = 14.dp,
+                shape = RoundedCornerShape(20.dp),
+                ambientColor = glowColor,
+                spotColor = glowColor
+            ),
+        color = PxColors.Surface,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (PxColors.IsDark) Color(0xFF34343A) else PxColors.Border
+        )
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Pembaruan Tersedia · ${release.tagName}",
-                    color = PxColors.TextPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = if (isDownloading) "Mengunduh APK ${(downloadProgress * 100).toInt()}%..." else "Ketuk Perbarui untuk pasang timpa langsung",
-                    color = PxColors.TextSecondary,
-                    fontSize = 11.sp
-                )
-            }
-            if (!isDownloading) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Nanti",
-                        color = PxColors.TextMuted,
-                        fontSize = 12.sp,
-                        modifier = Modifier
-                            .clickable(onClick = onDismiss)
-                            .padding(horizontal = 8.dp, vertical = 6.dp)
-                    )
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showChangelogDialog = true }
+                        .padding(start = 14.dp, top = 14.dp, end = 34.dp, bottom = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(PxColors.Primary)
-                            .clickable(onClick = onUpdateClick)
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                        modifier = Modifier.size(44.dp),
+                        contentAlignment = Alignment.Center
                     ) {
+                        CircularProgressIndicator(
+                            progress = { if (isDownloading) downloadProgress.coerceIn(0.06f, 1f) else 0.72f },
+                            modifier = Modifier.size(44.dp),
+                            color = if (isDownloading) PxColors.DirectPlayGreen else PxColors.Primary,
+                            trackColor = PxColors.Border,
+                            strokeWidth = 2.6.dp
+                        )
+                        Surface(
+                            modifier = Modifier.size(28.dp),
+                            color = if (PxColors.IsDark) Color.Black else PxColors.Primary,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, PxColors.Border)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "PX",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (PxColors.IsDark) Color.White else PxColors.OnPrimary
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(12.dp))
+
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Perbarui",
-                            color = PxColors.OnPrimary,
+                            text = if (isDownloading) "Mengunduh Pembaruan..." else "Pembaruan Tersedia",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = PxColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = subtitleText,
                             fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
+                            color = PxColors.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
+
+                    Spacer(modifier = Modifier.width(10.dp))
+
+                    Surface(
+                        modifier = Modifier
+                            .height(30.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(enabled = !isDownloading, onClick = onUpdateClick),
+                        color = if (isDownloading) PxColors.SurfaceElevated else PxColors.Primary,
+                        shape = RoundedCornerShape(999.dp),
+                        border = if (isDownloading) BorderStroke(1.dp, PxColors.Border) else null
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 13.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (isDownloading) "${(downloadProgress * 100).toInt()}%" else "Perbarui",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isDownloading) PxColors.DirectPlayGreen else PxColors.OnPrimary
+                            )
+                        }
+                    }
+                }
+
+                if (isDownloading) {
+                    LinearProgressIndicator(
+                        progress = { downloadProgress.coerceIn(0.02f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.5.dp),
+                        color = PxColors.DirectPlayGreen,
+                        trackColor = PxColors.Divider
+                    )
+                }
+            }
+
+            if (!isDownloading) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 6.dp, end = 6.dp)
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Tutup",
+                        tint = PxColors.TextMuted,
+                        modifier = Modifier.size(14.dp)
+                    )
                 }
             }
         }
-        if (isDownloading) {
-            Spacer(modifier = Modifier.height(10.dp))
-            LinearProgressIndicator(
-                progress = { downloadProgress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(2.dp)),
-                color = PxColors.DirectPlayGreen,
-                trackColor = PxColors.Border
-            )
+    }
+
+    if (showChangelogDialog) {
+        Dialog(onDismissRequest = { showChangelogDialog = false }) {
+            Surface(
+                color = PxColors.Surface,
+                shape = RoundedCornerShape(20.dp),
+                border = BorderStroke(1.dp, PxColors.Border)
+            ) {
+                Column(modifier = Modifier.padding(20.dp)) {
+                    Text(
+                        text = "Pembaruan Tersedia (${release.tagName})",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = PxColors.TextPrimary
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = subtitleText,
+                        fontSize = 11.sp,
+                        color = PxColors.TextMuted
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Surface(
+                        color = PxColors.SurfaceElevated,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = release.changelog,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = PxColors.TextSecondary,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = { showChangelogDialog = false },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = PxColors.SurfaceElevated,
+                                contentColor = PxColors.TextPrimary
+                            )
+                        ) { Text("Tutup", fontWeight = FontWeight.Medium) }
+                        Button(
+                            enabled = !isDownloading,
+                            onClick = {
+                                showChangelogDialog = false
+                                onUpdateClick()
+                            },
+                            modifier = Modifier.weight(1.2f),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = PxColors.Primary,
+                                contentColor = PxColors.OnPrimary
+                            )
+                        ) { Text("Perbarui", fontWeight = FontWeight.SemiBold) }
+                    }
+                }
+            }
         }
     }
 }

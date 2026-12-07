@@ -4,6 +4,7 @@ import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.media.AudioManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
@@ -11,10 +12,16 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -34,41 +41,57 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.Brightness6
-import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Nightlight
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
-import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
@@ -76,6 +99,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -86,10 +110,12 @@ import com.pratamax.pxplayer.core.player.Media3Engine
 import com.pratamax.pxplayer.core.player.PlayableMedia
 import com.pratamax.pxplayer.core.storage.AspectRatioMode
 import com.pratamax.pxplayer.core.storage.DecoderMode
+import com.pratamax.pxplayer.core.storage.PxPlayerSettings
 import com.pratamax.pxplayer.core.storage.WatchHistoryEntry
 import com.pratamax.pxplayer.ui.theme.PxColors
 import com.pratamax.pxplayer.ui.theme.PxPlayerTheme
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 
 @OptIn(UnstableApi::class)
 class PlayerActivity : ComponentActivity() {
@@ -99,10 +125,17 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_MEDIA_KEY = "extra_media_key"
         const val EXTRA_SOURCE_TYPE = "extra_source_type"
         const val EXTRA_START_POS_MS = "extra_start_pos_ms"
+        const val EXTRA_OVERRIDE_DECODER = "extra_override_decoder"
+        const val EXTRA_FORCE_BG_PLAY = "extra_force_bg_play"
+        const val EXTRA_PLAYLIST_URIS = "extra_playlist_uris"
+        const val EXTRA_PLAYLIST_TITLES = "extra_playlist_titles"
+        const val EXTRA_PLAYLIST_KEYS = "extra_playlist_keys"
+        const val EXTRA_PLAYLIST_INDEX = "extra_playlist_index"
     }
 
     private lateinit var engine: Media3Engine
     private var bgPlayEnabled = false
+    private var autoPipAllowed = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -111,35 +144,93 @@ class PlayerActivity : ComponentActivity() {
 
         val app = application as PxPlayerApplication
         val settings = app.store.load().settings
+        autoPipAllowed = settings.autoPip
+        bgPlayEnabled = intent.getBooleanExtra(EXTRA_FORCE_BG_PLAY, false) || settings.backgroundPlayDefault
+
+        if (settings.rememberBrightness && settings.savedBrightness in 0.05f..1.0f) {
+            val lp = window.attributes
+            lp.screenBrightness = settings.savedBrightness
+            window.attributes = lp
+        }
+
         engine = Media3Engine(this)
 
-        val uri = intent?.data ?: run {
+        val initialUri = intent?.data ?: run {
             finish()
             return
         }
-        val title = intent.getStringExtra(EXTRA_TITLE) ?: uri.lastPathSegment ?: "PX-Player Video"
-        val mediaKey = intent.getStringExtra(EXTRA_MEDIA_KEY) ?: "uri:${uri.toString().hashCode()}"
+        val initialTitle = intent.getStringExtra(EXTRA_TITLE) ?: initialUri.lastPathSegment ?: "Video"
+        val initialKey = intent.getStringExtra(EXTRA_MEDIA_KEY) ?: "uri:${initialUri.toString().hashCode()}"
         val sourceType = intent.getStringExtra(EXTRA_SOURCE_TYPE) ?: "LOCAL"
         val startPos = intent.getLongExtra(EXTRA_START_POS_MS, 0L)
+        val initialDecoder = intent.getStringExtra(EXTRA_OVERRIDE_DECODER)
+            ?.let { runCatching { DecoderMode.valueOf(it) }.getOrNull() }
+            ?: settings.decoderMode
+
+        val playlistUris = intent.getStringArrayListExtra(EXTRA_PLAYLIST_URIS)?.toList().orEmpty()
+        val playlistTitles = intent.getStringArrayListExtra(EXTRA_PLAYLIST_TITLES)?.toList().orEmpty()
+        val playlistKeys = intent.getStringArrayListExtra(EXTRA_PLAYLIST_KEYS)?.toList().orEmpty()
+        val startIndex = intent.getIntExtra(EXTRA_PLAYLIST_INDEX, 0)
 
         engine.load(
             PlayableMedia(
-                mediaKey = mediaKey,
-                title = title,
-                uri = uri,
+                mediaKey = initialKey,
+                title = initialTitle,
+                uri = initialUri,
                 sourceType = sourceType,
                 startPositionMs = startPos,
-                playbackBadge = if (sourceType == "JELLYFIN") "DIRECT" else sourceType
+                playbackBadge = sourceType
             ),
-            settings.decoderMode
+            initialDecoder
         )
 
         val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val initialSysVol = run {
+            val cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+            val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            (cur.toFloat() / max.toFloat() * 100f).coerceIn(0f, 100f)
+        }
+        val initialBright = if (settings.rememberBrightness && settings.savedBrightness in 0.05f..1f) {
+            settings.savedBrightness
+        } else 0.7f
 
         setContent {
-            PxPlayerTheme {
-                MxStylePlayerScreen(
+            PxPlayerTheme(themeMode = "AMOLED") {
+                var currentPlaylistIdx by remember { mutableIntStateOf(startIndex) }
+
+                fun playAtIndex(newIdx: Int) {
+                    if (newIdx !in playlistUris.indices) return
+                    saveCurrentProgress()
+                    currentPlaylistIdx = newIdx
+                    val nextUri = Uri.parse(playlistUris[newIdx])
+                    val nextTitle = playlistTitles.getOrElse(newIdx) { nextUri.lastPathSegment ?: "Video" }
+                    val nextKey = playlistKeys.getOrElse(newIdx) { "uri:${nextUri.toString().hashCode()}" }
+                    val resumePos = if (settings.autoResume) {
+                        app.store.load().history.firstOrNull { it.mediaKey == nextKey }?.positionMs ?: 0L
+                    } else 0L
+                    engine.load(
+                        PlayableMedia(
+                            mediaKey = nextKey,
+                            title = nextTitle,
+                            uri = nextUri,
+                            sourceType = sourceType,
+                            startPositionMs = resumePos,
+                            playbackBadge = sourceType
+                        ),
+                        engine.state.value.decoderMode
+                    )
+                }
+
+                MxPlayerWindow(
                     engine = engine,
+                    settings = settings,
+                    initialBrightness = initialBright,
+                    initialVolumePercent = initialSysVol,
+                    initialBgPlay = bgPlayEnabled,
+                    hasPrev = playlistUris.size > 1 && currentPlaylistIdx > 0,
+                    hasNext = playlistUris.size > 1 && currentPlaylistIdx < playlistUris.lastIndex,
+                    onPrev = { playAtIndex(currentPlaylistIdx - 1) },
+                    onNext = { playAtIndex(currentPlaylistIdx + 1) },
                     onBack = { finish() },
                     onToggleOrientation = {
                         requestedOrientation = if (requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) {
@@ -151,9 +242,13 @@ class PlayerActivity : ComponentActivity() {
                     onToggleBgPlay = { enabled -> bgPlayEnabled = enabled },
                     onEnterPip = { enterPipMode() },
                     onBrightnessChange = { value ->
+                        val clamped = value.coerceIn(0.05f, 1.0f)
                         val lp = window.attributes
-                        lp.screenBrightness = value.coerceIn(0.05f, 1.0f)
+                        lp.screenBrightness = clamped
                         window.attributes = lp
+                        if (settings.rememberBrightness) {
+                            app.store.updateSettings { it.copy(savedBrightness = clamped) }
+                        }
                     },
                     onSystemVolumeFraction = { fraction ->
                         val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
@@ -162,6 +257,13 @@ class PlayerActivity : ComponentActivity() {
                     }
                 )
             }
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (autoPipAllowed && engine.state.value.isPlaying && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            enterPipMode()
         }
     }
 
@@ -182,7 +284,7 @@ class PlayerActivity : ComponentActivity() {
     private fun saveCurrentProgress() {
         val state = engine.state.value
         val media = state.media ?: return
-        if (state.positionMs > 3_000L && state.durationMs > 0L) {
+        if (state.positionMs > 2_000L && state.durationMs > 0L) {
             val app = application as PxPlayerApplication
             app.store.upsertHistory(
                 WatchHistoryEntry(
@@ -200,10 +302,16 @@ class PlayerActivity : ComponentActivity() {
 
     private fun enterPipMode() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val s = engine.state.value
+            val ratio = if (s.videoWidth > 0 && s.videoHeight > 0) {
+                Rational(s.videoWidth.coerceIn(100, 2390), s.videoHeight.coerceIn(100, 1000))
+            } else {
+                Rational(16, 9)
+            }
             val params = PictureInPictureParams.Builder()
-                .setAspectRatio(Rational(16, 9))
+                .setAspectRatio(ratio)
                 .build()
-            enterPictureInPictureMode(params)
+            runCatching { enterPictureInPictureMode(params) }
         }
     }
 
@@ -216,10 +324,20 @@ class PlayerActivity : ComponentActivity() {
     }
 }
 
+private enum class ActiveGestureHud { NONE, BRIGHTNESS, VOLUME }
+
 @OptIn(UnstableApi::class)
 @Composable
-private fun MxStylePlayerScreen(
+private fun MxPlayerWindow(
     engine: Media3Engine,
+    settings: PxPlayerSettings,
+    initialBrightness: Float,
+    initialVolumePercent: Float,
+    initialBgPlay: Boolean,
+    hasPrev: Boolean,
+    hasNext: Boolean,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
     onBack: () -> Unit,
     onToggleOrientation: () -> Unit,
     onToggleBgPlay: (Boolean) -> Unit,
@@ -230,43 +348,89 @@ private fun MxStylePlayerScreen(
     val uiState by engine.state.collectAsState()
     var showOsd by remember { mutableStateOf(true) }
     var isLocked by remember { mutableStateOf(false) }
-    var bgPlay by remember { mutableStateOf(false) }
+    var quickToolsExpanded by remember { mutableStateOf(true) }
+    var showRemainingTime by remember { mutableStateOf(false) }
+
+    var bgPlay by remember { mutableStateOf(initialBgPlay) }
     var nightMode by remember { mutableStateOf(false) }
-    var brightness by remember { mutableFloatStateOf(0.75f) }
-    var volumePercent by remember { mutableFloatStateOf(100f) }
-    var showHudIndicator by remember { mutableStateOf(false) }
+    var brightness by remember { mutableFloatStateOf(initialBrightness) }
+    var volumePercent by remember { mutableFloatStateOf(initialVolumePercent) }
+
+    // Gesture & Center Feedback States (MX Player authentic overlays)
+    var activeHud by remember { mutableStateOf(ActiveGestureHud.NONE) }
+    var centerToastText by remember { mutableStateOf<String?>(null) }
+    var isHoldSpeedActive by remember { mutableStateOf(false) }
+    var normalSpeedBeforeHold by remember { mutableFloatStateOf(1.0f) }
+
+    // Horizontal Swipe Scrubbing Seek State
+    var isSwipeSeeking by remember { mutableStateOf(false) }
+    var swipeSeekStartMs by remember { mutableLongStateOf(0L) }
+    var swipeSeekTargetMs by remember { mutableLongStateOf(0L) }
+
+    // Pinch-to-Zoom & Pan State
+    var zoomScale by remember { mutableFloatStateOf(1f) }
+    var panOffset by remember { mutableStateOf(Offset.Zero) }
+
+    // Modal Dialogs
+    var showDecoderDialog by remember { mutableStateOf(false) }
     var showAudioDialog by remember { mutableStateOf(false) }
     var showSubtitleDialog by remember { mutableStateOf(false) }
+    var showMoreMenuDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         while (true) {
             engine.pollPosition()
-            delay(500L)
+            delay(350L)
         }
     }
 
-    // Auto-hide OSD setelah 4 detik saat sedang memutar
-    LaunchedEffect(showOsd, uiState.isPlaying, showAudioDialog, showSubtitleDialog) {
-        if (showOsd && uiState.isPlaying && !showAudioDialog && !showSubtitleDialog) {
-            delay(4000L)
+    // Auto-play next video in folder when ended
+    LaunchedEffect(uiState.isEnded) {
+        if (uiState.isEnded && hasNext) {
+            onNext()
+        }
+    }
+
+    // Auto-hide OSD setelah 3.8 detik saat sedang memutar
+    val anyDialogOpen = showDecoderDialog || showAudioDialog || showSubtitleDialog || showMoreMenuDialog
+    LaunchedEffect(showOsd, uiState.isPlaying, anyDialogOpen, isSwipeSeeking) {
+        if (showOsd && uiState.isPlaying && !anyDialogOpen && !isSwipeSeeking) {
+            delay(3800L)
             showOsd = false
         }
     }
 
-    LaunchedEffect(showHudIndicator) {
-        if (showHudIndicator) {
-            delay(1400L)
-            showHudIndicator = false
+    LaunchedEffect(activeHud) {
+        if (activeHud != ActiveGestureHud.NONE) {
+            delay(1100L)
+            activeHud = ActiveGestureHud.NONE
         }
     }
+
+    LaunchedEffect(centerToastText) {
+        if (centerToastText != null) {
+            delay(950L)
+            centerToastText = null
+        }
+    }
+
+    val maxVolPercent = if (settings.volumeBoostEnabled) 200f else 100f
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
     ) {
+        // 1. VIDEO SURFACE (with Pinch-to-Zoom & Pan)
         AndroidView(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = zoomScale
+                    scaleY = zoomScale
+                    translationX = panOffset.x
+                    translationY = panOffset.y
+                },
             factory = { ctx ->
                 PlayerView(ctx).apply {
                     useController = false
@@ -277,309 +441,535 @@ private fun MxStylePlayerScreen(
                 view.player = engine.exoPlayer
                 view.resizeMode = when (uiState.aspectMode) {
                     AspectRatioMode.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    AspectRatioMode.STRETCH -> AspectRatioFrameLayout.RESIZE_MODE_FILL
                     AspectRatioMode.CROP -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                    AspectRatioMode.STRETCH -> AspectRatioFrameLayout.RESIZE_MODE_FILL
                     AspectRatioMode.ORIGINAL_100 -> AspectRatioFrameLayout.RESIZE_MODE_FIXED_HEIGHT
                 }
             }
         )
 
         if (nightMode) {
-            Box(modifier = Modifier.fillMaxSize().background(Color(0x55000000)))
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x5E000000))
+            )
         }
 
-        // Gesture Layer (Tap OSD, Double-Tap Seek, Vertical Brightness Kiri / Volume Boost 200% Kanan)
+        // 2. GESTURE LAYER (Tap, Double-Tap Seek, Long-Press 2x, Vertical Brightness/Volume, Horizontal Seek, Pinch Zoom)
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(isLocked) {
+                .pointerInput(isLocked, settings.doubleTapSeekSec, settings.longPressSpeed) {
                     detectTapGestures(
                         onTap = { showOsd = !showOsd },
                         onDoubleTap = { offset ->
                             if (!isLocked) {
-                                if (offset.x < size.width / 2f) engine.seekBy(-10_000L)
-                                else engine.seekBy(10_000L)
+                                val stepMs = settings.doubleTapSeekSec * 1000L
+                                val third = size.width / 3f
+                                when {
+                                    offset.x < third -> {
+                                        engine.seekBy(-stepMs)
+                                        centerToastText = "−${settings.doubleTapSeekSec} dtk"
+                                    }
+                                    offset.x > third * 2f -> {
+                                        engine.seekBy(stepMs)
+                                        centerToastText = "+${settings.doubleTapSeekSec} dtk"
+                                    }
+                                    else -> engine.togglePlayPause()
+                                }
+                            }
+                        },
+                        onLongPress = {
+                            if (!isLocked) {
+                                normalSpeedBeforeHold = engine.state.value.playbackSpeed
+                                isHoldSpeedActive = true
+                                engine.setSpeed(settings.longPressSpeed)
+                            }
+                        },
+                        onPress = {
+                            tryAwaitRelease()
+                            if (isHoldSpeedActive) {
+                                isHoldSpeedActive = false
+                                engine.setSpeed(normalSpeedBeforeHold)
                             }
                         }
                     )
                 }
-                .pointerInput(isLocked) {
-                    if (!isLocked) {
+                .pointerInput(isLocked, maxVolPercent) {
+                    if (!isLocked && zoomScale <= 1.02f) {
                         detectVerticalDragGestures { change, dragAmount ->
+                            change.consume()
                             val isLeft = change.position.x < size.width / 2f
                             val delta = -dragAmount / size.height.coerceAtLeast(1)
                             if (isLeft) {
-                                brightness = (brightness + delta).coerceIn(0.05f, 1f)
+                                brightness = (brightness + delta * 1.15f).coerceIn(0.05f, 1f)
                                 onBrightnessChange(brightness)
+                                activeHud = ActiveGestureHud.BRIGHTNESS
                             } else {
-                                volumePercent = (volumePercent + delta * 200f).coerceIn(0f, 200f)
+                                volumePercent = (volumePercent + delta * 180f).coerceIn(0f, maxVolPercent)
                                 onSystemVolumeFraction((volumePercent / 100f).coerceIn(0f, 1f))
                                 engine.setVolumeBoostPercent(volumePercent.toInt())
+                                activeHud = ActiveGestureHud.VOLUME
                             }
-                            showHudIndicator = true
+                        }
+                    }
+                }
+                .pointerInput(isLocked, settings.swipeSeekEnabled) {
+                    if (!isLocked && settings.swipeSeekEnabled && zoomScale <= 1.02f) {
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                val cur = engine.state.value.positionMs
+                                swipeSeekStartMs = cur
+                                swipeSeekTargetMs = cur
+                                isSwipeSeeking = true
+                            },
+                            onDragEnd = {
+                                if (isSwipeSeeking) {
+                                    engine.seekTo(swipeSeekTargetMs)
+                                    isSwipeSeeking = false
+                                }
+                            },
+                            onDragCancel = { isSwipeSeeking = false },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                val dur = engine.state.value.durationMs.coerceAtLeast(60_000L)
+                                // Full screen width swipe = max 90 seconds (MX Player fine control)
+                                val spanMs = minOf(dur, 90_000L)
+                                val deltaMs = ((dragAmount / size.width.coerceAtLeast(1)) * spanMs).toLong()
+                                swipeSeekTargetMs = (swipeSeekTargetMs + deltaMs).coerceIn(0L, engine.state.value.durationMs.coerceAtLeast(0L))
+                            }
+                        )
+                    }
+                }
+                .pointerInput(isLocked, settings.pinchZoomEnabled) {
+                    if (!isLocked && settings.pinchZoomEnabled) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            if (abs(zoom - 1f) > 0.008f || zoomScale > 1.02f) {
+                                val newScale = (zoomScale * zoom).coerceIn(0.5f, 2.5f)
+                                zoomScale = newScale
+                                panOffset = if (newScale > 1.02f) {
+                                    Offset(
+                                        x = (panOffset.x + pan.x).coerceIn(-600f, 600f),
+                                        y = (panOffset.y + pan.y).coerceIn(-360f, 360f)
+                                    )
+                                } else {
+                                    Offset.Zero
+                                }
+                                centerToastText = "${(newScale * 100).toInt()}%"
+                            }
                         }
                     }
                 }
         )
 
-        if (showOsd || showHudIndicator) {
-            VerticalHudPill(
-                icon = Icons.Rounded.Brightness6,
-                label = "${(brightness * 100).toInt()}%",
-                fraction = brightness,
-                barColor = Color.White,
+        // 3. MX PLAYER TRANSIENT OVERLAYS (Hanya muncul saat gestur aktif!)
+        if (uiState.isBuffering) {
+            CircularProgressIndicator(
+                color = Color.White,
+                strokeWidth = 2.5.dp,
                 modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(start = 18.dp)
-            )
-            VerticalHudPill(
-                icon = Icons.AutoMirrored.Rounded.VolumeUp,
-                label = "${volumePercent.toInt()}%",
-                fraction = (volumePercent / 200f).coerceIn(0f, 1f),
-                barColor = if (volumePercent > 100f) PxColors.DirectPlayGreen else Color.White,
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 18.dp)
+                    .align(Alignment.Center)
+                    .size(38.dp)
             )
         }
 
-        if (isLocked && showOsd) {
+        // Hold 2x Pill di bagian atas tengah
+        AnimatedVisibility(
+            visible = isHoldSpeedActive,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 22.dp)
+        ) {
             Row(
                 modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(24.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xCC000000))
-                    .border(1.dp, PxColors.Border, RoundedCornerShape(14.dp))
-                    .clickable { isLocked = false }
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0xD9000000))
+                    .border(1.dp, PxColors.Border, RoundedCornerShape(999.dp))
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Icon(Icons.Rounded.LockOpen, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                Text("Buka Kunci", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Icon(Icons.Rounded.FastForward, null, tint = PxColors.DirectPlayGreen, modifier = Modifier.size(16.dp))
+                Text("${settings.longPressSpeed}x Cepat", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
         }
 
-        if (!isLocked && showOsd) {
+        // Horizontal Swipe Scrubbing Seek Center Display (MX Player Classic: 01:14:22 [+00:45])
+        if (isSwipeSeeking) {
+            val diffMs = swipeSeekTargetMs - swipeSeekStartMs
+            val sign = if (diffMs >= 0) "+" else "−"
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xD9000000))
+                    .border(1.dp, Color(0xFF333333), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 22.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = formatTime(swipeSeekTargetMs),
+                    color = Color.White,
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "[ $sign${formatTime(abs(diffMs))} ]",
+                    color = PxColors.DirectPlayGreen,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        } else if (centerToastText != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xCC000000))
+                    .border(1.dp, Color(0xFF333333), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 18.dp, vertical = 10.dp)
+            ) {
+                Text(
+                    text = centerToastText.orEmpty(),
+                    color = Color.White,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        // Vertical Brightness / Volume HUD (HANYA muncul saat jari benar-benar menggeser!)
+        if (activeHud == ActiveGestureHud.BRIGHTNESS) {
+            MxGestureSideBar(
+                icon = Icons.Rounded.Brightness6,
+                title = "Kecerahan",
+                valueText = "${(brightness * 100).toInt()}%",
+                fraction = brightness,
+                accentColor = Color.White,
+                modifier = Modifier.align(Alignment.Center)
+            )
+        } else if (activeHud == ActiveGestureHud.VOLUME) {
+            val isBoosted = volumePercent > 100f
+            MxGestureSideBar(
+                icon = Icons.AutoMirrored.Rounded.VolumeUp,
+                title = if (isBoosted) "Boost Audio" else "Volume",
+                valueText = "${volumePercent.toInt()}%",
+                fraction = (volumePercent / maxVolPercent).coerceIn(0f, 1f),
+                accentColor = if (isBoosted) PxColors.DirectPlayGreen else Color.White,
+                modifier = Modifier.align(Alignment.Center)
+            )
+        }
+
+        // 4. MODE TERKUNCI (MX Player Lock Mode — hanya 1 tombol gembok mengambang di kiri atas)
+        AnimatedVisibility(
+            visible = isLocked && showOsd,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(20.dp)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { isLocked = false },
+                color = Color(0xCC141414),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, Color(0xFF333333))
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.Lock, "Buka Kunci", tint = Color.White, modifier = Modifier.size(20.dp))
+                }
+            }
+        }
+
+        // 5. FULL MX PLAYER OSD (Top Bar + Collapsible Quick Strip + Bottom Transport Bar)
+        AnimatedVisibility(
+            visible = !isLocked && showOsd,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.fillMaxSize()
+        ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // Top Bar
+                // TOP BAR MX PLAYER
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color(0xBF000000))
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0xE6000000), Color(0x99000000), Color.Transparent)
+                            )
+                        )
+                        .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Kembali",
-                        tint = Color.White,
-                        modifier = Modifier
-                            .size(24.dp)
-                            .clickable(onClick = onBack)
-                    )
+                    IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Kembali", tint = Color.White)
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = uiState.media?.title ?: "PX-Player",
                         color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    OsdPill(
-                        text = uiState.media?.playbackBadge ?: "LOCAL",
-                        bgColor = PxColors.DirectPlayGreen.copy(alpha = 0.16f),
-                        borderColor = PxColors.DirectPlayGreen,
-                        textColor = PxColors.DirectPlayGreen,
-                        onClick = {}
-                    )
-                    OsdPill(
-                        text = uiState.decoderMode.name.replace("_", "+"),
-                        bgColor = Color.White,
-                        borderColor = Color.White,
-                        textColor = Color.Black,
-                        onClick = {
-                            val modes = DecoderMode.entries
-                            val next = modes[(modes.indexOf(uiState.decoderMode) + 1) % modes.size]
-                            engine.switchDecoderMode(next)
-                        }
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.Audiotrack,
-                        contentDescription = "Trek Audio",
-                        tint = Color.White,
-                        modifier = Modifier
-                            .size(22.dp)
-                            .clickable { showAudioDialog = true }
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.Subtitles,
-                        contentDescription = "Subtitle",
-                        tint = Color.White,
-                        modifier = Modifier
-                            .size(22.dp)
-                            .clickable { showSubtitleDialog = true }
-                    )
-                }
+                    Spacer(modifier = Modifier.width(8.dp))
 
-                // MX Player Quick-Access Toolbar dengan Material Icons
-                Row(
-                    modifier = Modifier
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OsdIconPill(Icons.Rounded.ScreenRotation, "Rotate", onClick = onToggleOrientation)
-                    OsdIconPill(
-                        icon = Icons.Rounded.Speed,
-                        text = "${uiState.playbackSpeed}x",
-                        onClick = {
-                            val speeds = listOf(0.5f, 1.0f, 1.25f, 1.5f, 2.0f)
-                            val next = speeds[(speeds.indexOf(uiState.playbackSpeed).coerceAtLeast(0) + 1) % speeds.size]
-                            engine.setSpeed(next)
-                        }
-                    )
-                    OsdIconPill(
-                        icon = Icons.Rounded.Headphones,
-                        text = if (bgPlay) "BG: ON" else "BG Play",
-                        activeColor = if (bgPlay) PxColors.DirectPlayGreen else null,
-                        onClick = {
-                            bgPlay = !bgPlay
-                            onToggleBgPlay(bgPlay)
-                        }
-                    )
-                    OsdIconPill(
-                        icon = Icons.Rounded.Repeat,
-                        text = when {
-                            uiState.abLoopEndMs != null -> "A-B: ON"
-                            uiState.abLoopStartMs != null -> "Set B"
-                            else -> "A-B"
-                        },
-                        activeColor = if (uiState.abLoopStartMs != null) PxColors.TranscodeAmber else null,
-                        onClick = { engine.toggleAbLoopPoint() }
-                    )
-                    OsdIconPill(
-                        icon = Icons.Rounded.Nightlight,
-                        text = if (nightMode) "Night: ON" else "Night",
-                        activeColor = if (nightMode) PxColors.TranscodeAmber else null,
-                        onClick = { nightMode = !nightMode }
-                    )
-                }
-
-                // Center Play / Seek Controls
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(36.dp)
+                    // Tombol Decoder Khas MX Player (HW+ / HW / SW)
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { showDecoderDialog = true },
+                        color = Color.White,
+                        shape = RoundedCornerShape(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Replay10,
-                            contentDescription = "Mundur 10 detik",
-                            tint = Color.White,
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clickable { engine.seekBy(-10_000L) }
+                        Text(
+                            text = uiState.decoderMode.name.replace("_", "+"),
+                            color = Color.Black,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         )
-                        Box(
-                            modifier = Modifier
-                                .size(60.dp)
-                                .clip(CircleShape)
-                                .background(Color.White)
-                                .clickable { engine.togglePlayPause() },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (uiState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = "Play/Pause",
-                                tint = Color.Black,
-                                modifier = Modifier.size(34.dp)
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.Rounded.Forward10,
-                            contentDescription = "Maju 10 detik",
-                            tint = Color.White,
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clickable { engine.seekBy(10_000L) }
-                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(4.dp))
+                    IconButton(onClick = { showAudioDialog = true }, modifier = Modifier.size(38.dp)) {
+                        Icon(Icons.Rounded.Audiotrack, "Trek Audio", tint = Color.White, modifier = Modifier.size(21.dp))
+                    }
+                    IconButton(onClick = { showSubtitleDialog = true }, modifier = Modifier.size(38.dp)) {
+                        Icon(Icons.Rounded.Subtitles, "Subtitle", tint = Color.White, modifier = Modifier.size(21.dp))
+                    }
+                    IconButton(onClick = { showMoreMenuDialog = true }, modifier = Modifier.size(38.dp)) {
+                        Icon(Icons.Rounded.MoreVert, "Menu", tint = Color.White, modifier = Modifier.size(21.dp))
                     }
                 }
 
-                // Bottom Bar
+                // COLLAPSIBLE QUICK ACTION PILLS (Khas MX Player di kiri atas!)
+                Row(
+                    modifier = Modifier
+                        .padding(horizontal = 14.dp)
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .clickable { quickToolsExpanded = !quickToolsExpanded },
+                        color = Color(0xB3141414),
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, Color(0xFF333333))
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (quickToolsExpanded) Icons.Rounded.ChevronLeft else Icons.Rounded.ChevronRight,
+                                contentDescription = "Lipat",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    if (quickToolsExpanded) {
+                        MxQuickActionChip(Icons.Rounded.ScreenRotation, "Rotasi", onClick = onToggleOrientation)
+                        MxQuickActionChip(
+                            icon = Icons.Rounded.Speed,
+                            label = "${uiState.playbackSpeed}x",
+                            activeColor = if (uiState.playbackSpeed != 1.0f) PxColors.DirectPlayGreen else null
+                        ) {
+                            val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+                            val next = speeds[(speeds.indexOf(uiState.playbackSpeed).coerceAtLeast(0) + 1) % speeds.size]
+                            engine.setSpeed(next)
+                            centerToastText = "Kecepatan ${next}x"
+                        }
+                        MxQuickActionChip(
+                            icon = Icons.Rounded.Headphones,
+                            label = "Latar",
+                            activeColor = if (bgPlay) PxColors.DirectPlayGreen else null
+                        ) {
+                            bgPlay = !bgPlay
+                            onToggleBgPlay(bgPlay)
+                            centerToastText = if (bgPlay) "Putar Latar: AKTIF" else "Putar Latar: MATI"
+                        }
+                        MxQuickActionChip(
+                            icon = Icons.Rounded.Repeat,
+                            label = when {
+                                uiState.abLoopEndMs != null -> "A-B"
+                                uiState.abLoopStartMs != null -> "Set B"
+                                else -> "Ulang"
+                            },
+                            activeColor = if (uiState.abLoopStartMs != null) PxColors.TranscodeAmber else null
+                        ) {
+                            engine.toggleAbLoopPoint()
+                        }
+                        MxQuickActionChip(
+                            icon = Icons.Rounded.Nightlight,
+                            label = "Malam",
+                            activeColor = if (nightMode) PxColors.TranscodeAmber else null
+                        ) {
+                            nightMode = !nightMode
+                        }
+                        MxQuickActionChip(
+                            icon = if (uiState.isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                            label = if (uiState.isMuted) "Bisu" else "Suara",
+                            activeColor = if (uiState.isMuted) PxColors.Destructive else null
+                        ) {
+                            engine.setMuted(!uiState.isMuted)
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.weight(1f))
+
+                // BOTTOM TRANSPORT BAR MX PLAYER (Time | Slider | Remaining + Lock | Prev Play Next | PiP Aspect)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color(0xCC000000))
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, Color(0xB3000000), Color(0xEB000000))
+                            )
+                        )
+                        .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 14.dp)
                 ) {
                     val dur = uiState.durationMs.coerceAtLeast(1L)
-                    Slider(
-                        value = uiState.positionMs.toFloat().coerceIn(0f, dur.toFloat()),
-                        onValueChange = { engine.seekTo(it.toLong()) },
-                        valueRange = 0f..dur.toFloat(),
-                        colors = SliderDefaults.colors(
-                            thumbColor = Color.White,
-                            activeTrackColor = Color.White,
-                            inactiveTrackColor = Color(0xFF333333)
-                        )
-                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Lock,
-                                contentDescription = "Kunci Layar",
-                                tint = Color.White,
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .clickable { isLocked = true }
+                        Text(
+                            text = formatTime(uiState.positionMs),
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Slider(
+                            value = uiState.positionMs.toFloat().coerceIn(0f, dur.toFloat()),
+                            onValueChange = { engine.seekTo(it.toLong()) },
+                            valueRange = 0f..dur.toFloat(),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(26.dp),
+                            colors = SliderDefaults.colors(
+                                thumbColor = Color.White,
+                                activeTrackColor = Color.White,
+                                inactiveTrackColor = Color(0x66FFFFFF)
                             )
-                            Text(
-                                text = "${formatTime(uiState.positionMs)} / ${formatTime(uiState.durationMs)}",
-                                color = PxColors.TextSecondary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium
-                            )
+                        )
+                        val rightTimeText = if (showRemainingTime && uiState.durationMs > 0L) {
+                            "−${formatTime((uiState.durationMs - uiState.positionMs).coerceAtLeast(0L))}"
+                        } else {
+                            formatTime(uiState.durationMs)
                         }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        Text(
+                            text = rightTimeText,
+                            color = Color(0xFFD4D4D4),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.clickable { showRemainingTime = !showRemainingTime }
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    // Baris Bawah MX Player: Kiri (Lock) — Tengah (Prev, Play/Pause, Next) — Kanan (PiP, Aspect Ratio)
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        // Kiri: Lock
+                        IconButton(
+                            onClick = { isLocked = true },
+                            modifier = Modifier.align(Alignment.CenterStart)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier.clickable {
-                                    val modes = AspectRatioMode.entries
-                                    val next = modes[(modes.indexOf(uiState.aspectMode) + 1) % modes.size]
-                                    engine.setAspectMode(next)
+                            Icon(Icons.Rounded.LockOpen, "Kunci Layar", tint = Color.White, modifier = Modifier.size(22.dp))
+                        }
+
+                        // Tengah: Prev • Play/Pause • Next
+                        Row(
+                            modifier = Modifier.align(Alignment.Center),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(24.dp)
+                        ) {
+                            IconButton(
+                                onClick = onPrev,
+                                enabled = hasPrev
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SkipPrevious,
+                                    contentDescription = "Sebelumnya",
+                                    tint = if (hasPrev) Color.White else Color(0x55FFFFFF),
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            }
+
+                            Surface(
+                                modifier = Modifier
+                                    .size(50.dp)
+                                    .clip(CircleShape)
+                                    .clickable { engine.togglePlayPause() },
+                                color = Color.White,
+                                shape = CircleShape
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (uiState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                        contentDescription = "Putar/Jeda",
+                                        tint = Color.Black,
+                                        modifier = Modifier.size(30.dp)
+                                    )
+                                }
+                            }
+
+                            IconButton(
+                                onClick = onNext,
+                                enabled = hasNext
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SkipNext,
+                                    contentDescription = "Berikutnya",
+                                    tint = if (hasNext) Color.White else Color(0x55FFFFFF),
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            }
+                        }
+
+                        // Kanan: PiP & Aspect Ratio / Reset Zoom
+                        Row(
+                            modifier = Modifier.align(Alignment.CenterEnd),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            IconButton(onClick = onEnterPip) {
+                                Icon(Icons.Rounded.PictureInPictureAlt, "PiP", tint = Color.White, modifier = Modifier.size(21.dp))
+                            }
+                            IconButton(
+                                onClick = {
+                                    if (zoomScale != 1f || panOffset != Offset.Zero) {
+                                        zoomScale = 1f
+                                        panOffset = Offset.Zero
+                                        centerToastText = "RESET 100%"
+                                    } else {
+                                        val modes = AspectRatioMode.entries
+                                        val next = modes[(modes.indexOf(uiState.aspectMode) + 1) % modes.size]
+                                        engine.setAspectMode(next)
+                                        centerToastText = when (next) {
+                                            AspectRatioMode.FIT -> "PAS LAYAR"
+                                            AspectRatioMode.CROP -> "POTONG (CROP)"
+                                            AspectRatioMode.STRETCH -> "RENTANGKAN"
+                                            AspectRatioMode.ORIGINAL_100 -> "UKURAN 100%"
+                                        }
+                                    }
                                 }
                             ) {
-                                Icon(Icons.Rounded.AspectRatio, null, tint = Color.White, modifier = Modifier.size(18.dp))
-                                Text(uiState.aspectMode.name, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                Icon(Icons.Rounded.AspectRatio, "Rasio Layar", tint = Color.White, modifier = Modifier.size(22.dp))
                             }
-                            Icon(
-                                imageVector = Icons.Rounded.PictureInPictureAlt,
-                                contentDescription = "Picture in Picture",
-                                tint = Color.White,
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .clickable(onClick = onEnterPip)
-                            )
                         }
                     }
                 }
@@ -587,165 +977,249 @@ private fun MxStylePlayerScreen(
         }
     }
 
-    // Dialog Pemilih Trek Audio
-    if (showAudioDialog) {
-        AlertDialog(
-            onDismissRequest = { showAudioDialog = false },
-            containerColor = PxColors.Surface,
-            title = { Text("Pilih Trek Audio", color = PxColors.TextPrimary, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (uiState.audioTracks.isEmpty()) {
-                        Text("Tidak ada trek audio tambahan terdeteksi.", color = PxColors.TextSecondary, fontSize = 12.sp)
-                    } else {
-                        uiState.audioTracks.forEach { t ->
-                            Text(
-                                text = if (t.isSelected) "●  ${t.label}" else "○  ${t.label}",
-                                color = if (t.isSelected) PxColors.DirectPlayGreen else PxColors.TextPrimary,
-                                fontSize = 13.sp,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        engine.selectAudioTrack(t.id)
-                                        showAudioDialog = false
-                                    }
-                                    .padding(vertical = 6.dp)
-                            )
+    // DIALOG PILIH DEKODER (HW+ / HW / SW) ALA MX PLAYER + TEMA PX-CLONE
+    if (showDecoderDialog) {
+        MxOverlayDialog(title = "Pilih Dekoder", onDismiss = { showDecoderDialog = false }) {
+            listOf(
+                Triple(DecoderMode.HW_PLUS, "Dekoder HW+", "Akselerasi hardware + fallback ekstensi"),
+                Triple(DecoderMode.HW, "Dekoder HW", "Murni decoder hardware sistem"),
+                Triple(DecoderMode.SW, "Dekoder SW", "Prioritas decoder software")
+            ).forEachIndexed { idx, (mode, label, sub) ->
+                if (idx > 0) HorizontalDivider(color = Color(0xFF222222))
+                val active = uiState.decoderMode == mode
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            engine.switchDecoderMode(mode)
+                            showDecoderDialog = false
+                            centerToastText = label.uppercase()
                         }
+                        .padding(vertical = 11.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(label, color = if (active) PxColors.DirectPlayGreen else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(sub, color = Color(0xFF8A8A8A), fontSize = 11.sp)
                     }
+                    if (active) Text("✓", color = PxColors.DirectPlayGreen, fontWeight = FontWeight.Bold)
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showAudioDialog = false }) { Text("Tutup", color = PxColors.TextPrimary) }
             }
-        )
+        }
     }
 
-    // Dialog Pemilih Subtitle
-    if (showSubtitleDialog) {
-        AlertDialog(
-            onDismissRequest = { showSubtitleDialog = false },
-            containerColor = PxColors.Surface,
-            title = { Text("Pilih Subtitle", color = PxColors.TextPrimary, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "○  Nonaktifkan Subtitle",
-                        color = PxColors.TextSecondary,
-                        fontSize = 13.sp,
+    // DIALOG TREK AUDIO
+    if (showAudioDialog) {
+        MxOverlayDialog(title = "Trek Audio", onDismiss = { showAudioDialog = false }) {
+            if (uiState.audioTracks.isEmpty()) {
+                Text("Hanya trek audio utama yang tersedia.", color = Color(0xFFA3A3A3), fontSize = 12.5.sp)
+            } else {
+                uiState.audioTracks.forEachIndexed { idx, t ->
+                    if (idx > 0) HorizontalDivider(color = Color(0xFF222222))
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
-                                engine.selectSubtitleTrack(null)
-                                showSubtitleDialog = false
+                                engine.selectAudioTrack(t.id)
+                                showAudioDialog = false
                             }
-                            .padding(vertical = 6.dp)
-                    )
-                    uiState.subtitleTracks.forEach { t ->
+                            .padding(vertical = 12.dp, horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(t.label, color = if (t.isSelected) PxColors.DirectPlayGreen else Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                        if (t.isSelected) Text("✓", color = PxColors.DirectPlayGreen, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+
+    // DIALOG SUBTITLE
+    if (showSubtitleDialog) {
+        MxOverlayDialog(title = "Trek Subtitle", onDismiss = { showSubtitleDialog = false }) {
+            val anySubSelected = uiState.subtitleTracks.any { it.isSelected }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        engine.selectSubtitleTrack(null)
+                        showSubtitleDialog = false
+                    }
+                    .padding(vertical = 12.dp, horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Matikan Subtitle", color = if (!anySubSelected) PxColors.DirectPlayGreen else Color.White, fontSize = 13.5.sp)
+                if (!anySubSelected) Text("✓", color = PxColors.DirectPlayGreen, fontWeight = FontWeight.Bold)
+            }
+            uiState.subtitleTracks.forEach { t ->
+                HorizontalDivider(color = Color(0xFF222222))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            engine.selectSubtitleTrack(t.id)
+                            showSubtitleDialog = false
+                        }
+                        .padding(vertical = 12.dp, horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(t.label, color = if (t.isSelected) PxColors.DirectPlayGreen else Color.White, fontSize = 13.5.sp)
+                    if (t.isSelected) Text("✓", color = PxColors.DirectPlayGreen, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+
+    // DIALOG MENU OPSI LAINNYA (⋮)
+    if (showMoreMenuDialog) {
+        MxOverlayDialog(title = "Opsi Pemutaran", onDismiss = { showMoreMenuDialog = false }) {
+            Text("Kecepatan Pemutaran", color = Color(0xFF8A8A8A), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f).forEach { sp ->
+                    val active = uiState.playbackSpeed == sp
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                engine.setSpeed(sp)
+                                showMoreMenuDialog = false
+                            },
+                        color = if (active) Color.White else Color(0xFF1F1F1F),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
                         Text(
-                            text = if (t.isSelected) "●  ${t.label}" else "○  ${t.label}",
-                            color = if (t.isSelected) PxColors.DirectPlayGreen else PxColors.TextPrimary,
-                            fontSize = 13.sp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    engine.selectSubtitleTrack(t.id)
-                                    showSubtitleDialog = false
-                                }
-                                .padding(vertical = 6.dp)
+                            text = "${sp}x",
+                            color = if (active) Color.Black else Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
                         )
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showSubtitleDialog = false }) { Text("Tutup", color = PxColors.TextPrimary) }
             }
-        )
+            Spacer(modifier = Modifier.height(14.dp))
+            HorizontalDivider(color = Color(0xFF222222))
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Rounded.Info, null, tint = Color(0xFF8A8A8A), modifier = Modifier.size(16.dp))
+                val resInfo = if (uiState.videoWidth > 0) "${uiState.videoWidth}×${uiState.videoHeight}" else "Auto"
+                Text(
+                    text = "Resolusi: $resInfo • Dekoder: ${uiState.decoderMode.name.replace("_", "+")} • Boost: ${uiState.volumeBoostPercent}%",
+                    color = Color(0xFFA3A3A3),
+                    fontSize = 11.5.sp
+                )
+            }
+        }
     }
 }
 
 @Composable
-private fun OsdPill(
-    text: String,
-    bgColor: Color = Color(0xAA141414),
-    borderColor: Color = PxColors.Border,
-    textColor: Color = Color.White,
-    onClick: () -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(bgColor)
-            .border(1.dp, borderColor, RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp)
-    ) {
-        Text(text = text, color = textColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-    }
-}
-
-@Composable
-private fun OsdIconPill(
+private fun MxQuickActionChip(
     icon: ImageVector,
-    text: String,
+    label: String,
     activeColor: Color? = null,
     onClick: () -> Unit
 ) {
     val tint = activeColor ?: Color.White
-    Row(
+    Surface(
         modifier = Modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xAA141414))
-            .border(1.dp, activeColor ?: PxColors.Border, RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+            .height(30.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick),
+        color = Color(0xB3141414),
+        shape = RoundedCornerShape(999.dp),
+        border = BorderStroke(1.dp, activeColor ?: Color(0xFF303030))
     ) {
-        Icon(icon, null, tint = tint, modifier = Modifier.size(14.dp))
-        Text(text = text, color = tint, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(icon, null, tint = tint, modifier = Modifier.size(14.dp))
+            Text(label, color = tint, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 
 @Composable
-private fun VerticalHudPill(
+private fun MxGestureSideBar(
     icon: ImageVector,
-    label: String,
+    title: String,
+    valueText: String,
     fraction: Float,
-    barColor: Color,
+    accentColor: Color,
     modifier: Modifier = Modifier
 ) {
-    Column(
-        modifier = modifier
-            .width(36.dp)
-            .height(136.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color(0xA6000000))
-            .border(1.dp, PxColors.Border, RoundedCornerShape(18.dp))
-            .padding(vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween
+    Surface(
+        modifier = modifier.width(170.dp),
+        color = Color(0xD9121212),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, Color(0xFF2E2E2E))
     ) {
-        Icon(icon, null, tint = barColor, modifier = Modifier.size(14.dp))
-        Spacer(modifier = Modifier.height(6.dp))
-        Box(
-            modifier = Modifier
-                .width(6.dp)
-                .weight(1f)
-                .clip(RoundedCornerShape(3.dp))
-                .background(Color(0xFF262626)),
-            contentAlignment = Alignment.BottomCenter
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(icon, null, tint = accentColor, modifier = Modifier.size(18.dp))
+                Text("$title  $valueText", color = accentColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+            Spacer(modifier = Modifier.height(8.dp))
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .fillMaxHeight(fraction.coerceIn(0.05f, 1f))
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(barColor)
-            )
+                    .height(5.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0xFF2E2E2E))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(fraction.coerceIn(0.02f, 1f))
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(accentColor)
+                )
+            }
         }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(text = label, color = barColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun MxOverlayDialog(
+    title: String,
+    onDismiss: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            color = Color(0xFF141414),
+            shape = RoundedCornerShape(20.dp),
+            border = BorderStroke(1.dp, Color(0xFF262626))
+        ) {
+            Column(modifier = Modifier.padding(20.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
+                Spacer(modifier = Modifier.height(12.dp))
+                content()
+                Spacer(modifier = Modifier.height(14.dp))
+                Button(
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF222222),
+                        contentColor = Color.White
+                    )
+                ) { Text("Tutup", fontWeight = FontWeight.SemiBold) }
+            }
+        }
     }
 }
 
@@ -754,5 +1228,5 @@ private fun formatTime(ms: Long): String {
     val h = totalSec / 3600
     val m = (totalSec % 3600) / 60
     val s = totalSec % 60
-    return if (h > 0) "%02d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+    return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
 }
