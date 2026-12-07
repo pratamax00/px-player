@@ -2,6 +2,10 @@
 
 Semua perubahan penting pada proyek ini dicatat dalam berkas ini.
 
+## [v0.1.2] — 2026-12-07
+
+- **Presisi Centering Logo 1:1 `PX PLAYER`:** Menyelaraskan posisi monogram `PX` dan wordmark monoline `PLAYER` secara presisi (titik tengah tepat `x = 54.0` pada `ic_launcher_foreground.xml`, serta center horizontal/vertikal pada kotak 1:1 `92×92` & `42×42` di `design/px-player.figcraft`), sekaligus disinkronkan ke `px-master-assets`.
+
 ## [v0.1.1] — 2026-12-07
 
 - **Ikon APK Identik Desain (`PX + PLAYER`):** Memperbarui `ic_launcher_foreground.xml` agar menampilkan logo geometris `PX` lengkap dengan teks vector `PLAYER` di bawahnya.
