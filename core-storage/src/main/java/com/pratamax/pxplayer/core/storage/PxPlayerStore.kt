@@ -31,6 +31,13 @@ data class NetworkServerConfig(
     val password: String = ""
 )
 
+data class CustomPlaylist(
+    val id: String,
+    val name: String,
+    val videoUris: List<String> = emptyList(),
+    val createdAt: Long = System.currentTimeMillis()
+)
+
 val DEFAULT_QUICK_BAR_ITEMS = listOf("SLEEP", "EQ", "BG_PLAY", "PIP", "AB_LOOP")
 
 data class JellyfinServerAccount(
@@ -102,6 +109,8 @@ data class PxPlayerSnapshot(
     val history: List<WatchHistoryEntry> = emptyList(),
     val privateVideoUris: List<String> = emptyList(),
     val networkServers: List<NetworkServerConfig> = emptyList(),
+    val favoriteVideoUris: List<String> = emptyList(),
+    val customPlaylists: List<CustomPlaylist> = emptyList(),
     val deviceId: String = UUID.randomUUID().toString()
 ) {
     val activeJellyfinAccount: JellyfinServerAccount?
@@ -248,6 +257,63 @@ class PxPlayerStore(context: Context) {
         return updated
     }
 
+    fun setVideosPrivateBatch(uriStrs: Collection<String>, makePrivate: Boolean): PxPlayerSnapshot {
+        val current = load()
+        val set = current.privateVideoUris.toMutableSet()
+        if (makePrivate) set.addAll(uriStrs) else set.removeAll(uriStrs.toSet())
+        val updated = current.copy(privateVideoUris = set.toList())
+        save(updated)
+        return updated
+    }
+
+    fun toggleFavoriteVideo(uriStr: String): PxPlayerSnapshot {
+        val current = load()
+        val set = current.favoriteVideoUris.toMutableSet()
+        if (uriStr in set) set.remove(uriStr) else set.add(uriStr)
+        val updated = current.copy(favoriteVideoUris = set.toList())
+        save(updated)
+        return updated
+    }
+
+    fun createPlaylist(name: String, initialUris: List<String> = emptyList()): PxPlayerSnapshot {
+        val current = load()
+        val pl = CustomPlaylist(
+            id = UUID.randomUUID().toString(),
+            name = name.trim().ifBlank { "Playlist Baru" },
+            videoUris = initialUris.distinct()
+        )
+        val updated = current.copy(customPlaylists = listOf(pl) + current.customPlaylists)
+        save(updated)
+        return updated
+    }
+
+    fun addVideosToPlaylist(playlistId: String, uriStrs: Collection<String>): PxPlayerSnapshot {
+        val current = load()
+        val updatedList = current.customPlaylists.map { pl ->
+            if (pl.id == playlistId) pl.copy(videoUris = (pl.videoUris + uriStrs).distinct()) else pl
+        }
+        val updated = current.copy(customPlaylists = updatedList)
+        save(updated)
+        return updated
+    }
+
+    fun removeVideoFromPlaylist(playlistId: String, uriStr: String): PxPlayerSnapshot {
+        val current = load()
+        val updatedList = current.customPlaylists.map { pl ->
+            if (pl.id == playlistId) pl.copy(videoUris = pl.videoUris.filterNot { it == uriStr }) else pl
+        }
+        val updated = current.copy(customPlaylists = updatedList)
+        save(updated)
+        return updated
+    }
+
+    fun deletePlaylist(playlistId: String): PxPlayerSnapshot {
+        val current = load()
+        val updated = current.copy(customPlaylists = current.customPlaylists.filterNot { it.id == playlistId })
+        save(updated)
+        return updated
+    }
+
     private fun toJson(snapshot: PxPlayerSnapshot): String {
         val root = JSONObject()
         root.put("deviceId", snapshot.deviceId)
@@ -334,6 +400,17 @@ class PxPlayerStore(context: Context) {
             })
         }
         root.put("networkServers", netArr)
+        root.put("favoriteVideoUris", JSONArray(snapshot.favoriteVideoUris))
+        val plArr = JSONArray()
+        snapshot.customPlaylists.forEach { pl ->
+            plArr.put(JSONObject().apply {
+                put("id", pl.id)
+                put("name", pl.name)
+                put("videoUris", JSONArray(pl.videoUris))
+                put("createdAt", pl.createdAt)
+            })
+        }
+        root.put("customPlaylists", plArr)
         return root.toString()
     }
 
@@ -459,12 +536,47 @@ class PxPlayerStore(context: Context) {
                 }
             }
 
+            val favUris = mutableListOf<String>()
+            val favArr = root.optJSONArray("favoriteVideoUris")
+            if (favArr != null) {
+                for (i in 0 until favArr.length()) {
+                    val u = favArr.optString(i)
+                    if (u.isNotBlank()) favUris.add(u)
+                }
+            }
+
+            val playlists = mutableListOf<CustomPlaylist>()
+            val plArr = root.optJSONArray("customPlaylists")
+            if (plArr != null) {
+                for (i in 0 until plArr.length()) {
+                    val o = plArr.optJSONObject(i) ?: continue
+                    val uris = mutableListOf<String>()
+                    val uArr = o.optJSONArray("videoUris")
+                    if (uArr != null) {
+                        for (j in 0 until uArr.length()) {
+                            val u = uArr.optString(j)
+                            if (u.isNotBlank()) uris.add(u)
+                        }
+                    }
+                    playlists.add(
+                        CustomPlaylist(
+                            id = o.optString("id").ifBlank { UUID.randomUUID().toString() },
+                            name = o.optString("name", "Playlist"),
+                            videoUris = uris,
+                            createdAt = o.optLong("createdAt", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }
+
             PxPlayerSnapshot(
                 settings = settings,
                 jellyfinAccounts = accounts,
                 history = histList,
                 privateVideoUris = privateUris,
                 networkServers = netServers,
+                favoriteVideoUris = favUris,
+                customPlaylists = playlists,
                 deviceId = devId
             )
         } catch (_: Exception) {

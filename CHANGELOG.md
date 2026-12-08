@@ -2,6 +2,13 @@
 
 Semua perubahan penting pada proyek ini dicatat dalam berkas ini.
 
+## [v0.8.0] — 2026-12-09
+
+- **In-App Floating Window (Jendela Video Mengambang di Dalam Aplikasi):** Bisa mengecilkan pemutar video menjadi jendela melayang yang bisa digeser bebas di atas tab Lokal, Jellyfin, maupun Setelan (lewat Quick-Bar **Jendela In-App** atau menu `⋮` → **Putar di Jendela Mengambang**), lengkap dengan kontrol Play/Pause, Expand kembali ke layar penuh di detik yang sama, dan Tutup.
+- **#1 — Multi-Select & Aksi Massal di Pustaka Lokal:** Tekan tahan video mana saja untuk memilih banyak video sekaligus, lalu **Sembunyikan ke Folder Privat sekaligus** atau **Tambahkan ke Playlist** secara massal.
+- **#2 — Playlist Kustom & Video Favorit (`★`):** Menambahkan tab **`Playlist`** di Pustaka Lokal untuk mengelola daftar **Video Favorit** dan membuat **Playlist Kustom** lintas folder.
+- **#6 — Kartu *"Berikutnya dalam X dtk"* (Countdown ala Netflix/Jellyfin):** Di 10 detik terakhir episode/video berikutnya, muncul kartu melayang di pojok kanan bawah dengan hitung mundur serta tombol **Putar Sekarang** atau **Batal**.
+
 ## [v0.7.0] — 2026-12-09
 
 - **Auto-Orientasi Pintar (Smart Auto-Rotation):** Mendeteksi dimensi video + rotasi otomatis saat dibuka — video potret (`9:16` HP/Reels) otomatis tampil potret dan film landscape (`16:9`) otomatis masuk landscape. Dapat dinyalakan/matikan di **Setelan → Auto-Orientasi Pintar**, dan tombol rotasi manual tetap bebas digunakan kapan saja.

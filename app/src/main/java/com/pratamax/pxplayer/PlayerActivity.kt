@@ -72,6 +72,7 @@ import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FeaturedVideo
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
@@ -157,6 +158,8 @@ import com.pratamax.pxplayer.core.storage.JellyfinServerAccount
 import com.pratamax.pxplayer.core.storage.JellyfinStreamMode
 import com.pratamax.pxplayer.core.storage.PxPlayerSettings
 import com.pratamax.pxplayer.core.storage.WatchHistoryEntry
+import com.pratamax.pxplayer.ui.PlayRequest
+import com.pratamax.pxplayer.ui.components.InAppMiniPlayerBus
 import com.pratamax.pxplayer.ui.player.EQ_PRESET_NAMES
 import com.pratamax.pxplayer.ui.player.MxBookmarksDrawerContent
 import com.pratamax.pxplayer.ui.player.MxDisplaySettingsDrawerContent
@@ -526,6 +529,31 @@ class PlayerActivity : ComponentActivity() {
                     },
                     onToggleBgPlay = { enabled -> bgPlayEnabled = enabled },
                     onEnterPip = { enterPipMode() },
+                    onEnterInAppWindow = {
+                        val s = engine.state.value
+                        val m = s.media
+                        if (m != null) {
+                            InAppMiniPlayerBus.activeRequest = PlayRequest(
+                                title = m.title,
+                                uri = m.uri,
+                                mediaKey = m.mediaKey,
+                                sourceType = m.sourceType,
+                                startPosMs = s.positionMs.coerceAtLeast(0L),
+                                overrideDecoder = s.decoderMode,
+                                jellyfinItemId = currentJellyfinItemId,
+                                jellyfinMediaSourceId = currentJellyfinMediaSourceId,
+                                jellyfinPlaySessionId = currentJellyfinSessionId,
+                                jellyfinBadge = m.playbackBadge,
+                                playlistUris = playlistUris,
+                                playlistTitles = playlistTitles,
+                                playlistKeys = playlistKeys,
+                                playlistJellyfinIds = playlistJfIds,
+                                playlistIndex = currentIndex,
+                                httpHeaders = m.httpHeaders
+                            )
+                            finish()
+                        }
+                    },
                     onBrightnessChange = { value ->
                         val clamped = value.coerceIn(0.05f, 1.0f)
                         val lp = window.attributes
@@ -715,6 +743,7 @@ private fun MxPlayerWindow(
     onApplySmartOrientation: (Boolean) -> Unit,
     onToggleBgPlay: (Boolean) -> Unit,
     onEnterPip: () -> Unit,
+    onEnterInAppWindow: () -> Unit,
     onBrightnessChange: (Float) -> Unit,
     onSystemVolumeFraction: (Float) -> Unit
 ) {
@@ -756,10 +785,11 @@ private fun MxPlayerWindow(
         }
     }
 
-    // Sleep Timer & Bookmarks
+    // Sleep Timer, Bookmarks & Up Next Countdown (v0.8.0)
     var sleepTimerRemainingSec by remember { mutableStateOf<Int?>(null) }
     var sleepAtEndOfVideo by remember { mutableStateOf(false) }
     var bookmarks by remember { mutableStateOf<List<VideoBookmark>>(emptyList()) }
+    var cancelledUpNextKey by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(sleepTimerRemainingSec != null) {
         while (sleepTimerRemainingSec != null) {
@@ -907,7 +937,7 @@ private fun MxPlayerWindow(
                 sleepAtEndOfVideo = false
                 engine.pause()
                 flashCenterToast("Pewaktu Tidur: Berhenti")
-            } else if (hasNext) {
+            } else if (hasNext && cancelledUpNextKey != uiState.media?.mediaKey) {
                 onNext()
             }
         }
@@ -1677,6 +1707,12 @@ private fun MxPlayerWindow(
                         )
 
                         MxExpandedToolItem(
+                            icon = Icons.Rounded.FeaturedVideo,
+                            label = "Jendela\nIn-App",
+                            onClick = onEnterInAppWindow
+                        )
+
+                        MxExpandedToolItem(
                             icon = Icons.Rounded.Tune,
                             label = "Atur\nQuick-Bar"
                         ) { showQuickBarCustomizeDialog = true }
@@ -2116,6 +2152,80 @@ private fun MxPlayerWindow(
                 }
 
                 MxDrawerPage.NONE -> Unit
+            }
+        }
+
+        // 5B. KARTU "EPISODE / VIDEO BERIKUTNYA" DENGAN HITUNG MUNDUR 5-10 DETIK (ALA NETFLIX/JELLYFIN)
+        val remainingMs = (uiState.durationMs - uiState.positionMs).coerceAtLeast(0L)
+        val nextTitle = playlistTitles.getOrNull(currentPlaylistIndex + 1).orEmpty()
+        val showUpNextCard = hasNext &&
+            !sleepAtEndOfVideo &&
+            !isLocked &&
+            drawerPage == MxDrawerPage.NONE &&
+            activeSegment == null &&
+            uiState.durationMs > 20_000L &&
+            remainingMs in 1L..10_000L &&
+            cancelledUpNextKey != uiState.media?.mediaKey &&
+            nextTitle.isNotBlank()
+
+        AnimatedVisibility(
+            visible = showUpNextCard,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 18.dp, bottom = if (showOsd) 118.dp else 24.dp)
+        ) {
+            val secLeft = ((remainingMs + 999L) / 1000L).coerceIn(1L, 10L)
+            Surface(
+                color = Color(0xE6141418),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, Color(0x55FFFFFF)),
+                modifier = Modifier.width(248.dp)
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(
+                        text = "BERIKUTNYA DALAM $secLeft DTK",
+                        color = PxColors.DirectPlayGreen,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = nextTitle,
+                        color = Color.White,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onNext() },
+                            color = Color.White,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Box(modifier = Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
+                                Text("Putar Sekarang", color = Color.Black, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { cancelledUpNextKey = uiState.media?.mediaKey },
+                            color = Color(0xFF28282E),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp), contentAlignment = Alignment.Center) {
+                                Text("Batal", color = Color(0xFFD4D4D4), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
             }
         }
 

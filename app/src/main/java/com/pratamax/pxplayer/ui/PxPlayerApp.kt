@@ -16,10 +16,12 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,8 +47,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
@@ -61,7 +65,9 @@ import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -117,13 +123,17 @@ import com.pratamax.pxplayer.core.updater.GitHubUpdater
 import com.pratamax.pxplayer.core.updater.ReleaseInfo
 import com.pratamax.pxplayer.ui.components.CircleIconAction
 import com.pratamax.pxplayer.ui.components.FloatingUpdateBanner
+import com.pratamax.pxplayer.ui.components.InAppFloatingWindowOverlay
+import com.pratamax.pxplayer.ui.components.InAppMiniPlayerBus
 import com.pratamax.pxplayer.ui.components.PxPlayerLogoBox
 import com.pratamax.pxplayer.ui.components.PxSplashScreen
 import com.pratamax.pxplayer.ui.components.SegmentedTabItem
 import com.pratamax.pxplayer.ui.components.pxPressClickable
+import com.pratamax.pxplayer.ui.screens.AddToPlaylistDialog
 import com.pratamax.pxplayer.ui.screens.JellyfinLibraryScreen
 import com.pratamax.pxplayer.ui.screens.JellyfinPlayPayload
 import com.pratamax.pxplayer.ui.screens.NetworkBrowserScreen
+import com.pratamax.pxplayer.ui.screens.PlaylistsFavoritesPane
 import com.pratamax.pxplayer.ui.screens.PrivateFolderScreen
 import com.pratamax.pxplayer.ui.screens.SettingsScreen
 import com.pratamax.pxplayer.ui.theme.PxColors
@@ -213,7 +223,14 @@ fun PxPlayerApp(
     var showStreamDialog by remember { mutableStateOf(false) }
     var showPrivateFolder by remember { mutableStateOf(false) }
     var showNetworkBrowser by remember { mutableStateOf(false) }
+    var selectedBatchUris by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var pendingPlaylistAddUris by remember { mutableStateOf<List<String>?>(null) }
     var dismissedResumeKey by remember { mutableStateOf<String?>(null) }
+
+    fun launchFullscreenPlayer(req: PlayRequest) {
+        InAppMiniPlayerBus.activeRequest = null
+        onPlayMedia(req)
+    }
     var selectedVideoForMenu by remember { mutableStateOf<LocalVideoItem?>(null) }
     var selectedVideoForProps by remember { mutableStateOf<LocalVideoItem?>(null) }
     var selectedVideoForRename by remember { mutableStateOf<LocalVideoItem?>(null) }
@@ -254,11 +271,13 @@ fun PxPlayerApp(
     // BackHandler bertingkat untuk Pustaka Lokal & tab Setelan
     BackHandler(
         enabled = hasChosenSessionSource && (
-            activeTab == TAB_SETTINGS ||
+            selectedBatchUris.isNotEmpty() ||
+                activeTab == TAB_SETTINGS ||
                 (activeTab == TAB_LOCAL && (openedFolderName != null || showSearchBar))
             )
     ) {
         when {
+            selectedBatchUris.isNotEmpty() -> selectedBatchUris = emptySet()
             activeTab == TAB_SETTINGS -> {
                 activeTab = if (snapshot.settings.preferredSource == MediaSourceMode.JELLYFIN) TAB_JELLYFIN else TAB_LOCAL
             }
@@ -342,13 +361,14 @@ fun PxPlayerApp(
                 }
             }
         ) { innerPadding ->
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(PxColors.Background)
                     .padding(bottom = innerPadding.calculateBottomPadding())
                     .statusBarsPadding()
             ) {
+            Column(modifier = Modifier.fillMaxSize()) {
                 // MAIN TAB CONTENT WITH PX-CLONE SPRING TRANSITION
                 Box(modifier = Modifier.weight(1f)) {
                     AnimatedContent(
@@ -457,6 +477,39 @@ fun PxPlayerApp(
                                     onOpenStreamDialog = { showStreamDialog = true },
                                     onOpenPrivateFolder = { showPrivateFolder = true },
                                     onOpenNetworkBrowser = { showNetworkBrowser = true },
+                                    selectedBatchUris = selectedBatchUris,
+                                    onToggleBatchUri = { uriStr ->
+                                        selectedBatchUris = if (uriStr in selectedBatchUris) {
+                                            selectedBatchUris - uriStr
+                                        } else {
+                                            selectedBatchUris + uriStr
+                                        }
+                                    },
+                                    onSelectAllBatch = { allUris -> selectedBatchUris = allUris.toSet() },
+                                    onClearBatch = { selectedBatchUris = emptySet() },
+                                    onBatchHidePrivate = {
+                                        val count = selectedBatchUris.size
+                                        snapshot = store.setVideosPrivateBatch(selectedBatchUris, true)
+                                        selectedBatchUris = emptySet()
+                                        showNotice("$count video disembunyikan ke Folder Privat")
+                                    },
+                                    onBatchAddToPlaylist = {
+                                        pendingPlaylistAddUris = selectedBatchUris.toList()
+                                    },
+                                    onCreatePlaylist = { name ->
+                                        snapshot = store.createPlaylist(name)
+                                        showNotice("Playlist \"$name\" dibuat")
+                                    },
+                                    onDeletePlaylist = { id ->
+                                        snapshot = store.deletePlaylist(id)
+                                        showNotice("Playlist dihapus")
+                                    },
+                                    onRemoveFromPlaylist = { plId, uriStr ->
+                                        snapshot = store.removeVideoFromPlaylist(plId, uriStr)
+                                    },
+                                    onToggleFavorite = { uriStr ->
+                                        snapshot = store.toggleFavoriteVideo(uriStr)
+                                    },
                                     onRefreshLocal = {
                                         scope.launch {
                                             isScanning = true
@@ -468,7 +521,7 @@ fun PxPlayerApp(
                                     dismissedResumeKey = dismissedResumeKey,
                                     onDismissResume = { key -> dismissedResumeKey = key },
                                     onPlayHistoryEntry = { entry ->
-                                        onPlayMedia(
+                                        launchFullscreenPlayer(
                                             PlayRequest(
                                                 title = entry.title,
                                                 uri = Uri.parse(entry.uri),
@@ -487,7 +540,7 @@ fun PxPlayerApp(
                                             } else 0L
                                         }
                                         val idx = listContext.indexOfFirst { it.mediaKey == video.mediaKey }.coerceAtLeast(0)
-                                        onPlayMedia(
+                                        launchFullscreenPlayer(
                                             PlayRequest(
                                                 title = video.cleanTitle,
                                                 uri = video.uri,
@@ -683,6 +736,41 @@ fun PxPlayerApp(
                     }
                 }
             }
+
+            // IN-APP FLOATING MINI-PLAYER WINDOW (DRAGGABLE DI ATAS SEMUA TAB)
+            InAppMiniPlayerBus.activeRequest?.let { miniReq ->
+                InAppFloatingWindowOverlay(
+                    request = miniReq,
+                    decoderMode = snapshot.settings.decoderMode,
+                    onExpandToFullscreen = { expandedReq ->
+                        launchFullscreenPlayer(expandedReq)
+                    },
+                    onClose = {
+                        InAppMiniPlayerBus.activeRequest = null
+                    }
+                )
+            }
+            }
+        }
+
+        // DIALOG TAMBAH KE PLAYLIST KUSTOM (SINGLE & MULTI-SELECT)
+        pendingPlaylistAddUris?.let { urisToAdd ->
+            AddToPlaylistDialog(
+                playlists = snapshot.customPlaylists,
+                onSelectPlaylist = { plId ->
+                    snapshot = store.addVideosToPlaylist(plId, urisToAdd)
+                    pendingPlaylistAddUris = null
+                    selectedBatchUris = emptySet()
+                    showNotice("${urisToAdd.size} video ditambahkan ke playlist")
+                },
+                onCreateAndAdd = { newName ->
+                    snapshot = store.createPlaylist(newName, urisToAdd)
+                    pendingPlaylistAddUris = null
+                    selectedBatchUris = emptySet()
+                    showNotice("Playlist \"$newName\" dibuat (${urisToAdd.size} video)")
+                },
+                onDismiss = { pendingPlaylistAddUris = null }
+            )
         }
 
         // DIALOG URUTKAN VIDEO LOKAL
@@ -846,6 +934,29 @@ fun PxPlayerApp(
                                 QuickActionRow("Putar Audio di Latar Belakang") {
                                     selectedVideoForMenu = null
                                     launchWithOptions(bgOnly = true)
+                                }
+                                HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = PxColors.Divider)
+                                QuickActionRow("Putar di Jendela Mengambang (In-App)") {
+                                    selectedVideoForMenu = null
+                                    InAppMiniPlayerBus.activeRequest = PlayRequest(
+                                        title = video.cleanTitle,
+                                        uri = video.uri,
+                                        mediaKey = video.mediaKey,
+                                        sourceType = "LOCAL",
+                                        startPosMs = 0L
+                                    )
+                                }
+                                HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = PxColors.Divider)
+                                val isFavNow = video.uri.toString() in snapshot.favoriteVideoUris
+                                QuickActionRow(if (isFavNow) "Hapus dari Favorit (★)" else "Tandai Favorit (★)") {
+                                    selectedVideoForMenu = null
+                                    snapshot = store.toggleFavoriteVideo(video.uri.toString())
+                                    showNotice(if (isFavNow) "Dihapus dari Favorit" else "Ditambahkan ke Favorit")
+                                }
+                                HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = PxColors.Divider)
+                                QuickActionRow("Tambah ke Playlist") {
+                                    selectedVideoForMenu = null
+                                    pendingPlaylistAddUris = listOf(video.uri.toString())
                                 }
                                 HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = PxColors.Divider)
                                 QuickActionRow("Sembunyikan ke Folder Privat") {
@@ -1265,6 +1376,16 @@ private fun LocalLibraryPane(
     onOpenStreamDialog: () -> Unit,
     onOpenPrivateFolder: () -> Unit,
     onOpenNetworkBrowser: () -> Unit,
+    selectedBatchUris: Set<String>,
+    onToggleBatchUri: (String) -> Unit,
+    onSelectAllBatch: (List<String>) -> Unit,
+    onClearBatch: () -> Unit,
+    onBatchHidePrivate: () -> Unit,
+    onBatchAddToPlaylist: () -> Unit,
+    onCreatePlaylist: (String) -> Unit,
+    onDeletePlaylist: (String) -> Unit,
+    onRemoveFromPlaylist: (String, String) -> Unit,
+    onToggleFavorite: (String) -> Unit,
     onRefreshLocal: () -> Unit,
     onRequestPermission: () -> Unit,
     dismissedResumeKey: String?,
@@ -1323,7 +1444,45 @@ private fun LocalLibraryPane(
         // HEADER PUSTAKA LOKAL
         Column(modifier = Modifier.padding(horizontal = 16.dp)) {
             Spacer(modifier = Modifier.height(10.dp))
-            Row(
+            if (selectedBatchUris.isNotEmpty()) {
+                // MULTI-SELECT BATCH ACTION BAR (v0.8.0)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircleIconAction(icon = Icons.Rounded.Close, onClick = onClearBatch)
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "${selectedBatchUris.size} dipilih",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = PxColors.DirectPlayGreen
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        CircleIconAction(
+                            icon = Icons.Rounded.SelectAll,
+                            tint = PxColors.TextPrimary,
+                            onClick = {
+                                val currentTargetList = activeFolder?.videos ?: sortedVideos
+                                onSelectAllBatch(currentTargetList.map { it.uri.toString() })
+                            }
+                        )
+                        CircleIconAction(
+                            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                            tint = PxColors.DirectPlayGreen,
+                            onClick = onBatchAddToPlaylist
+                        )
+                        CircleIconAction(
+                            icon = Icons.Rounded.Lock,
+                            tint = PxColors.TranscodeAmber,
+                            onClick = onBatchHidePrivate
+                        )
+                    }
+                }
+            } else Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
@@ -1478,8 +1637,8 @@ private fun LocalLibraryPane(
                 }
             }
 
-            // Segmented Switcher 2 Tab Simetris: Folder | Semua Video
-            if (activeFolder == null) {
+            // Segmented Switcher 3 Tab Simetris: Folder | Semua | Playlist
+            if (activeFolder == null && selectedBatchUris.isEmpty()) {
                 Spacer(modifier = Modifier.height(12.dp))
                 Surface(
                     color = PxColors.Surface,
@@ -1500,10 +1659,16 @@ private fun LocalLibraryPane(
                         ) { onSelectSegment(0) }
 
                         SegmentedTabItem(
-                            label = "Semua Video (${sortedVideos.size})",
+                            label = "Semua (${sortedVideos.size})",
                             selected = localSegment == 1,
                             modifier = Modifier.weight(1f)
                         ) { onSelectSegment(1) }
+
+                        SegmentedTabItem(
+                            label = "Playlist",
+                            selected = localSegment == 2,
+                            modifier = Modifier.weight(1f)
+                        ) { onSelectSegment(2) }
                     }
                 }
             }
@@ -1520,12 +1685,18 @@ private fun LocalLibraryPane(
                     MxVideoCollectionView(
                         videos = activeFolder.videos,
                         historyMap = historyMap,
+                        favoriteUris = snapshot.favoriteVideoUris.toSet(),
+                        selectedBatchUris = selectedBatchUris,
                         isGridView = isGridView,
                         resumeEntry = null,
                         onPlayResume = {},
                         onDismissResume = {},
                         onRequestPermission = onRequestPermission,
-                        onVideoClick = { v -> onPlayLocalVideo(v, activeFolder.videos, false, null, false) },
+                        onVideoClick = { v ->
+                            if (selectedBatchUris.isNotEmpty()) onToggleBatchUri(v.uri.toString())
+                            else onPlayLocalVideo(v, activeFolder.videos, false, null, false)
+                        },
+                        onVideoLongClick = { v -> onToggleBatchUri(v.uri.toString()) },
                         onVideoMenuClick = onOpenVideoMenu
                     )
                 }
@@ -1541,16 +1712,34 @@ private fun LocalLibraryPane(
                         onOpenFolder = { folder -> onOpenFolder(folder.name) }
                     )
                 }
+                localSegment == 2 -> {
+                    PlaylistsFavoritesPane(
+                        allVideos = localVideos,
+                        favoriteUris = snapshot.favoriteVideoUris,
+                        playlists = snapshot.customPlaylists,
+                        onCreatePlaylist = onCreatePlaylist,
+                        onDeletePlaylist = onDeletePlaylist,
+                        onRemoveFromPlaylist = onRemoveFromPlaylist,
+                        onToggleFavorite = onToggleFavorite,
+                        onPlayVideos = { video, list -> onPlayLocalVideo(video, list, false, null, false) }
+                    )
+                }
                 else -> {
                     MxVideoCollectionView(
                         videos = sortedVideos,
                         historyMap = historyMap,
+                        favoriteUris = snapshot.favoriteVideoUris.toSet(),
+                        selectedBatchUris = selectedBatchUris,
                         isGridView = isGridView,
                         resumeEntry = resumeBanner,
                         onPlayResume = onPlayHistoryEntry,
                         onDismissResume = onDismissResume,
                         onRequestPermission = onRequestPermission,
-                        onVideoClick = { v -> onPlayLocalVideo(v, sortedVideos, false, null, false) },
+                        onVideoClick = { v ->
+                            if (selectedBatchUris.isNotEmpty()) onToggleBatchUri(v.uri.toString())
+                            else onPlayLocalVideo(v, sortedVideos, false, null, false)
+                        },
+                        onVideoLongClick = { v -> onToggleBatchUri(v.uri.toString()) },
                         onVideoMenuClick = onOpenVideoMenu
                     )
                 }
@@ -1859,12 +2048,15 @@ private fun MxFolderListView(
 private fun MxVideoCollectionView(
     videos: List<LocalVideoItem>,
     historyMap: Map<String, WatchHistoryEntry>,
+    favoriteUris: Set<String> = emptySet(),
+    selectedBatchUris: Set<String> = emptySet(),
     isGridView: Boolean,
     resumeEntry: WatchHistoryEntry?,
     onPlayResume: (WatchHistoryEntry) -> Unit,
     onDismissResume: (String) -> Unit,
     onRequestPermission: () -> Unit,
     onVideoClick: (LocalVideoItem) -> Unit,
+    onVideoLongClick: (LocalVideoItem) -> Unit = {},
     onVideoMenuClick: (LocalVideoItem) -> Unit
 ) {
     if (videos.isEmpty()) {
@@ -1898,7 +2090,10 @@ private fun MxVideoCollectionView(
                     video = v,
                     progress = progress,
                     isWatchedBefore = saved != null,
+                    isFavorite = v.uri.toString() in favoriteUris,
+                    isSelected = v.uri.toString() in selectedBatchUris,
                     onClick = { onVideoClick(v) },
+                    onLongClick = { onVideoLongClick(v) },
                     onMenuClick = { onVideoMenuClick(v) }
                 )
             }
@@ -1927,7 +2122,10 @@ private fun MxVideoCollectionView(
                     video = v,
                     progress = progress,
                     isWatchedBefore = saved != null,
+                    isFavorite = v.uri.toString() in favoriteUris,
+                    isSelected = v.uri.toString() in selectedBatchUris,
                     onClick = { onVideoClick(v) },
+                    onLongClick = { onVideoLongClick(v) },
                     onMenuClick = { onVideoMenuClick(v) }
                 )
             }
@@ -1935,22 +2133,26 @@ private fun MxVideoCollectionView(
     }
 }
 
+@kotlin.OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MxVideoListRow(
     video: LocalVideoItem,
     progress: Float,
     isWatchedBefore: Boolean,
+    isFavorite: Boolean = false,
+    isSelected: Boolean = false,
     onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
     onMenuClick: () -> Unit
 ) {
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(13.dp))
-            .pxPressClickable(pressedScale = 0.97f, onClick = onClick),
-        color = PxColors.Surface,
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        color = if (isSelected) PxColors.DirectPlayGreen.copy(alpha = 0.14f) else PxColors.Surface,
         shape = RoundedCornerShape(13.dp),
-        border = BorderStroke(1.dp, PxColors.Border)
+        border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, if (isSelected) PxColors.DirectPlayGreen else PxColors.Border)
     ) {
         Row(
             modifier = Modifier
@@ -2039,22 +2241,26 @@ private fun MxVideoListRow(
     }
 }
 
+@kotlin.OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MxVideoGridCard(
     video: LocalVideoItem,
     progress: Float,
     isWatchedBefore: Boolean,
+    isFavorite: Boolean = false,
+    isSelected: Boolean = false,
     onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
     onMenuClick: () -> Unit
 ) {
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(13.dp))
-            .pxPressClickable(pressedScale = 0.97f, onClick = onClick),
-        color = PxColors.Surface,
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        color = if (isSelected) PxColors.DirectPlayGreen.copy(alpha = 0.14f) else PxColors.Surface,
         shape = RoundedCornerShape(13.dp),
-        border = BorderStroke(1.dp, PxColors.Border)
+        border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, if (isSelected) PxColors.DirectPlayGreen else PxColors.Border)
     ) {
         Column {
             Box(
