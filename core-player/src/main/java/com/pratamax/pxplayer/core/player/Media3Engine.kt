@@ -5,6 +5,7 @@ import android.media.audiofx.LoudnessEnhancer
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
@@ -118,7 +119,10 @@ class Media3Engine(private val context: Context) : PxPlaybackEngine {
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            _state.update { it.copy(errorMessage = error.localizedMessage ?: "Gagal memutar berkas media") }
+            val detail = error.cause?.localizedMessage?.takeIf { it.isNotBlank() }
+                ?: error.localizedMessage
+                ?: "Gagal memutar berkas media"
+            _state.update { it.copy(errorMessage = "${error.errorCodeName}: $detail") }
         }
     }
 
@@ -150,8 +154,14 @@ class Media3Engine(private val context: Context) : PxPlaybackEngine {
                 abLoopEndMs = null
             )
         }
-        val item = MediaItem.fromUri(media.uri)
-        player.setMediaItem(item)
+        val urlStr = media.uri.toString()
+        val itemBuilder = MediaItem.Builder().setUri(media.uri)
+        if (urlStr.contains(".m3u8", ignoreCase = true)) {
+            itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+        } else if (urlStr.contains(".mpd", ignoreCase = true)) {
+            itemBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
+        }
+        player.setMediaItem(itemBuilder.build())
         if (media.startPositionMs > 0L) {
             player.seekTo(media.startPositionMs)
         }

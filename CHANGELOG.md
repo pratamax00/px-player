@@ -2,6 +2,12 @@
 
 Semua perubahan penting pada proyek ini dicatat dalam berkas ini.
 
+## [v0.3.4] — 2026-12-08
+
+- **Perbaikan Pemutaran Video Jellyfin (`PlaybackInfo` + `/stream.{container}` + MIME HLS):** Mode `Direct Play` kini memanggil `/Items/{id}/PlaybackInfo` untuk memperoleh `mediaSourceId`, `playSessionId`, dan ekstensi kontainer asli (`/Videos/{id}/stream.mkv` atau `.mp4`) ala Findroid, serta menetapkan MIME `application/x-mpegURL` secara eksplisit di `Media3Engine` untuk stream HLS.
+- **Overlay Error Diagnostik + Tombol 1-Ketuk Transcode di Player:** Menampilkan kode & pesan error asli jika media gagal diputar (tidak lagi layar hitam bisu) lengkap dengan tombol **Coba Lagi** dan **Putar dengan Transcode (H.264)**, serta menghapus `launchMode="singleTask"` pada `PlayerActivity`.
+- **Kepatuhan `px-standards`:** Menambahkan pembersihan otomatis berkas `*.apk` di `cacheDir/updates/` pada background thread saat `MainActivity.onCreate()` dan sinkronisasi aset ke `px-standards/px-player/`.
+
 ## [v0.3.3] — 2026-12-08
 
 - **Perbaikan Ring `FloatingUpdateBanner`:** Menghapus lengkungan progress bar putih `72%` sebelum unduhan dimulai; lingkaran luar kini bersih (hanya border netral) dan progress hijau baru mulai terisi setelah tombol **Perbarui** diketuk.

@@ -527,13 +527,40 @@ object JellyfinApiClient {
             val preset = transcodePresets.minByOrNull { kotlin.math.abs(it.mbps - maxBitrateMbps) }
                 ?: BitratePreset("Custom", maxBitrateMbps, 1920, 1080)
 
-            // 1. Jika user memilih DIRECT_PLAY murni: langsung arahkan ke static stream tanpa transcode
+            // 1. Jika user memilih DIRECT_PLAY murni: tetap ambil PlaybackInfo / ItemDetail agar dapat mediaSourceId, container, dan playSessionId asli (pola Findroid)
             if (mode == JellyfinStreamMode.DIRECT_PLAY) {
                 val detail = getItemDetail(account, itemId).getOrNull()
-                val msId = detail?.mediaSourceId?.ifBlank { itemId } ?: itemId
-                val playSession = UUID.randomUUID().toString().replace("-", "")
+                val pbQuick = runCatching {
+                    val quickBody = JSONObject().apply {
+                        put("UserId", account.userId)
+                        put("EnableDirectPlay", true)
+                        put("EnableDirectStream", true)
+                        put("EnableTranscoding", false)
+                        put("AutoOpenLiveStream", true)
+                    }
+                    requestJson(
+                        url = "${account.baseUrl}/Items/$itemId/PlaybackInfo?UserId=${account.userId}",
+                        method = "POST",
+                        deviceId = account.deviceId,
+                        token = account.accessToken,
+                        body = quickBody.toString()
+                    )
+                }.getOrNull()
+
+                val firstSrc = pbQuick?.optJSONArray("MediaSources")?.optJSONObject(0)
+                val msId = firstSrc?.optString("Id")?.takeIf { it.isNotBlank() }
+                    ?: detail?.mediaSourceId?.takeIf { it.isNotBlank() }
+                    ?: itemId
+                val container = (firstSrc?.optString("Container") ?: detail?.container).orEmpty()
+                    .lowercase()
+                    .substringBefore(",")
+                    .filter { it.isLetterOrDigit() }
+                val playSession = pbQuick?.optString("PlaySessionId")?.takeIf { it.isNotBlank() }
+                    ?: UUID.randomUUID().toString().replace("-", "")
+                val streamSegment = if (container.isNotBlank()) "stream.$container" else "stream"
+
                 val directUrl = buildString {
-                    append("${account.baseUrl}/Videos/$itemId/stream?static=true")
+                    append("${account.baseUrl}/Videos/$itemId/$streamSegment?static=true")
                     append("&mediaSourceId=${enc(msId)}")
                     append("&deviceId=${enc(account.deviceId)}")
                     append("&playSessionId=$playSession")

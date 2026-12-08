@@ -1167,6 +1167,89 @@ private fun MxPlayerWindow(
                 }
             }
         }
+
+        // 5. ERROR OVERLAY DIAGNOSTIK (TIDAK PERNAH LAYAR HITAM BISU LAGI!)
+        val playbackError = uiState.errorMessage
+        if (playbackError != null && !isSwitchingStream) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xD9000000))
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    color = Color(0xFF141414),
+                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(1.dp, Color(0xFF2E2E2E)),
+                    modifier = Modifier.fillMaxWidth(0.86f)
+                ) {
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        Text(
+                            text = "Gagal Memutar Media",
+                            color = Color.White,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = playbackError,
+                            color = Color(0xFFA3A3A3),
+                            fontSize = 12.sp,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = onBack,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF242424),
+                                    contentColor = Color.White
+                                )
+                            ) { Text("Kembali", fontSize = 12.sp) }
+
+                            Button(
+                                onClick = {
+                                    uiState.media?.let { m -> engine.load(m, uiState.decoderMode) }
+                                },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.White,
+                                    contentColor = Color.Black
+                                )
+                            ) { Text("Coba Lagi", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                        }
+                        if (isJellyfinMedia) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Button(
+                                onClick = {
+                                    onSwitchJellyfinMode(JellyfinStreamMode.TRANSCODE, settings.transcodeMaxBitrateMbps)
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = PxColors.TranscodeAmber,
+                                    contentColor = Color.Black
+                                )
+                            ) {
+                                Text(
+                                    text = "Putar dengan Transcode (${settings.transcodeMaxBitrateMbps} Mbps H.264)",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // DIALOG GANTI MODE STREAM JELLYFIN LANGSUNG DI PLAYER (Direct Play vs Transcode)

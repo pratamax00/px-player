@@ -37,7 +37,6 @@
             android:exported="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:supportsPictureInPicture="true"
-            android:launchMode="singleTask"
             android:theme="@style/Theme.PXPlayer">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

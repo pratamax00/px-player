@@ -18,6 +18,8 @@ import com.pratamax.pxplayer.core.sources.LocalMediaRepository
 import com.pratamax.pxplayer.core.updater.GitHubUpdater
 import com.pratamax.pxplayer.ui.PlayRequest
 import com.pratamax.pxplayer.ui.PxPlayerApp
+import java.io.File
+import kotlin.concurrent.thread
 
 class MainActivity : ComponentActivity() {
 
@@ -34,6 +36,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         enableHighestRefreshRate()
+        cleanupUpdateCache()
         ensureVideoPermission()
 
         val app = application as PxPlayerApplication
@@ -98,6 +101,16 @@ class MainActivity : ComponentActivity() {
         }
         if (ContextCompat.checkSelfPermission(this, perm) != PackageManager.PERMISSION_GRANTED) {
             requestMediaPermission.launch(perm)
+        }
+    }
+
+    private fun cleanupUpdateCache() {
+        thread(start = true, isDaemon = true, name = "px-update-cleanup") {
+            runCatching {
+                File(cacheDir, "updates").listFiles()
+                    ?.filter { it.isFile && it.name.endsWith(".apk", ignoreCase = true) }
+                    ?.forEach { it.delete() }
+            }
         }
     }
 
