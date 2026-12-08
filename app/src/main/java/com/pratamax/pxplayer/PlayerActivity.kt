@@ -111,7 +111,9 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.SubtitleView
 import com.pratamax.pxplayer.core.jellyfin.JellyfinApiClient
 import com.pratamax.pxplayer.core.player.Media3Engine
 import com.pratamax.pxplayer.core.player.PlayableMedia
@@ -584,6 +586,22 @@ private fun MxPlayerWindow(
                 PlayerView(ctx).apply {
                     useController = false
                     player = engine.exoPlayer
+                    subtitleView?.apply {
+                        setApplyEmbeddedStyles(false)
+                        setApplyEmbeddedFontSizes(false)
+                        setStyle(
+                            CaptionStyleCompat(
+                                android.graphics.Color.WHITE,
+                                android.graphics.Color.TRANSPARENT,
+                                android.graphics.Color.TRANSPARENT,
+                                CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                                android.graphics.Color.BLACK,
+                                android.graphics.Typeface.DEFAULT_BOLD
+                            )
+                        )
+                        setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * 1.05f)
+                        setBottomPaddingFraction(0.08f)
+                    }
                 }
             },
             update = { view ->

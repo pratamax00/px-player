@@ -2,6 +2,11 @@
 
 Semua perubahan penting pada proyek ini dicatat dalam berkas ini.
 
+## [v0.3.7] — 2026-12-08
+
+- **Subtitle Bersih Tanpa Background Hitam:** Mengatur `SubtitleView` pada `PlayerActivity` dengan latar belakang transparan (`Color.TRANSPARENT`), teks putih tegas, dan outline hitam tipis ala MX Player / Findroid.
+- **Manajemen Berkas Video Lokal (`⋮` Menu):** Menambahkan aksi **Ganti Nama (Rename)** (ekstensi otomatis terjaga), **Hapus Video Permanen** (mendukung Scoped Storage Android 11+ lewat `MediaStore.createWriteRequest` & `createDeleteRequest`), **Bagikan Video (Share)**, serta **Buka di Aplikasi Lain**.
+
 ## [v0.3.6] — 2026-12-08
 
 - **Auto-Fallback Decoder Hardware → Software Native (Perbaikan Chipset Unisoc/MediaTek):** Menambahkan `MediaCodecSelector` kustom pada `Media3Engine`. Saat decoder hardware (seperti `c2.unisoc.avc.decoder`) gagal mengonfigurasi/mendekode video Direct Play, player otomatis mem-blacklist decoder bermasalah tersebut dan langsung melanjutkan pemutaran **Direct Play (Native)** memakai decoder software Android (`c2.android.*` / `OMX.google.*`) tanpa perlu transcode server. Mode `SW` manual kini juga benar-benar memprioritaskan decoder software.

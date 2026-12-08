@@ -158,7 +158,11 @@ fun PxPlayerApp(
     externalFeedback: String?,
     onConsumeFeedback: () -> Unit,
     onRequestPermission: () -> Unit,
-    onPlayMedia: (PlayRequest) -> Unit
+    onPlayMedia: (PlayRequest) -> Unit,
+    onRenameLocalVideo: (Uri, String, String) -> Unit = { _, _, _ -> },
+    onDeleteLocalVideo: (Uri, String) -> Unit = { _, _ -> },
+    onShareLocalVideo: (Uri, String) -> Unit = { _, _ -> },
+    onOpenExternalVideo: (Uri, String) -> Unit = { _, _ -> }
 ) {
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -204,6 +208,8 @@ fun PxPlayerApp(
     var dismissedResumeKey by remember { mutableStateOf<String?>(null) }
     var selectedVideoForMenu by remember { mutableStateOf<LocalVideoItem?>(null) }
     var selectedVideoForProps by remember { mutableStateOf<LocalVideoItem?>(null) }
+    var selectedVideoForRename by remember { mutableStateOf<LocalVideoItem?>(null) }
+    var selectedVideoForDeleteConfirm by remember { mutableStateOf<LocalVideoItem?>(null) }
 
     // In-App Updater state
     var isCheckingUpdate by remember { mutableStateOf(false) }
@@ -763,18 +769,106 @@ fun PxPlayerApp(
                                     launchWithOptions(bgOnly = true)
                                 }
                                 HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = PxColors.Divider)
+                                QuickActionRow("Ganti Nama Berkas (Rename)") {
+                                    selectedVideoForMenu = null
+                                    selectedVideoForRename = video
+                                }
+                                HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = PxColors.Divider)
+                                QuickActionRow("Bagikan Video") {
+                                    selectedVideoForMenu = null
+                                    onShareLocalVideo(video.uri, video.cleanTitle)
+                                }
+                                HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = PxColors.Divider)
+                                QuickActionRow("Buka di Aplikasi Lain") {
+                                    selectedVideoForMenu = null
+                                    onOpenExternalVideo(video.uri, video.cleanTitle)
+                                }
+                                HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = PxColors.Divider)
                                 QuickActionRow("Properti & Detail Berkas") {
                                     selectedVideoForMenu = null
                                     selectedVideoForProps = video
                                 }
                                 if (hasHistory) {
                                     HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = PxColors.Divider)
-                                    QuickActionRow("Hapus Posisi Resume", color = PxColors.Destructive) {
+                                    QuickActionRow("Hapus Posisi Resume") {
                                         snapshot = store.removeHistoryItem(video.mediaKey)
                                         selectedVideoForMenu = null
+                                        showNotice("Posisi resume dihapus")
+                                    }
+                                }
+                                HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = PxColors.Divider)
+                                QuickActionRow("Hapus Video Permanen", color = PxColors.Destructive) {
+                                    selectedVideoForMenu = null
+                                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                                        onDeleteLocalVideo(video.uri, video.mediaKey)
+                                    } else {
+                                        selectedVideoForDeleteConfirm = video
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        // DIALOG GANTI NAMA BERKAS (RENAME)
+        selectedVideoForRename?.let { video ->
+            RenameLocalVideoDialog(
+                initialName = video.cleanTitle,
+                extensionLabel = video.extensionLabel,
+                onDismiss = { selectedVideoForRename = null },
+                onConfirm = { newName ->
+                    selectedVideoForRename = null
+                    onRenameLocalVideo(video.uri, newName, video.title)
+                }
+            )
+        }
+
+        // DIALOG KONFIRMASI HAPUS (Android < 11)
+        selectedVideoForDeleteConfirm?.let { video ->
+            Dialog(onDismissRequest = { selectedVideoForDeleteConfirm = null }) {
+                Surface(
+                    color = PxColors.Surface,
+                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(1.dp, PxColors.Border)
+                ) {
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        Text(
+                            text = "Hapus Video?",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = PxColors.TextPrimary
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Berkas \"${video.title}\" (${video.sizeLabel}) akan dihapus permanen dari perangkat.",
+                            fontSize = 12.5.sp,
+                            color = PxColors.TextSecondary
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = { selectedVideoForDeleteConfirm = null },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = PxColors.SurfaceElevated)
+                            ) { Text("Batal", color = PxColors.TextPrimary) }
+                            Button(
+                                onClick = {
+                                    selectedVideoForDeleteConfirm = null
+                                    onDeleteLocalVideo(video.uri, video.mediaKey)
+                                },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = PxColors.Destructive,
+                                    contentColor = Color.White
+                                )
+                            ) { Text("Hapus", fontWeight = FontWeight.Bold) }
                         }
                     }
                 }
@@ -1917,6 +2011,77 @@ private fun MxVideoGridCard(
                 }
                 IconButton(onClick = onMenuClick, modifier = Modifier.size(28.dp)) {
                     Icon(Icons.Rounded.MoreVert, null, tint = PxColors.TextMuted, modifier = Modifier.size(16.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RenameLocalVideoDialog(
+    initialName: String,
+    extensionLabel: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    var nameText by remember(initialName) { mutableStateOf(initialName) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            color = PxColors.Surface,
+            shape = RoundedCornerShape(20.dp),
+            border = BorderStroke(1.dp, PxColors.Border)
+        ) {
+            Column(modifier = Modifier.padding(20.dp)) {
+                Text("Ganti Nama Berkas", style = MaterialTheme.typography.headlineSmall, color = PxColors.TextPrimary)
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Ekstensi .$extensionLabel akan dipertahankan secara otomatis.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = PxColors.TextSecondary
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+
+                OutlinedTextField(
+                    value = nameText,
+                    onValueChange = { nameText = it },
+                    placeholder = { Text("Masukkan nama video baru...", color = PxColors.TextMuted) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = PxColors.Background,
+                        unfocusedContainerColor = PxColors.Background,
+                        focusedBorderColor = PxColors.Primary,
+                        unfocusedBorderColor = PxColors.Border,
+                        focusedTextColor = PxColors.TextPrimary,
+                        unfocusedTextColor = PxColors.TextPrimary
+                    )
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = PxColors.SurfaceElevated)
+                    ) { Text("Batal", color = PxColors.TextPrimary) }
+                    Button(
+                        onClick = {
+                            val clean = nameText.trim()
+                            if (clean.isNotEmpty()) onConfirm(clean)
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PxColors.Primary,
+                            contentColor = PxColors.OnPrimary
+                        )
+                    ) { Text("Simpan", fontWeight = FontWeight.SemiBold) }
                 }
             }
         }
