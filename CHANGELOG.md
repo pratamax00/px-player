@@ -2,6 +2,11 @@
 
 Semua perubahan penting pada proyek ini dicatat dalam berkas ini.
 
+## [v0.3.6] — 2026-12-08
+
+- **Auto-Fallback Decoder Hardware → Software Native (Perbaikan Chipset Unisoc/MediaTek):** Menambahkan `MediaCodecSelector` kustom pada `Media3Engine`. Saat decoder hardware (seperti `c2.unisoc.avc.decoder`) gagal mengonfigurasi/mendekode video Direct Play, player otomatis mem-blacklist decoder bermasalah tersebut dan langsung melanjutkan pemutaran **Direct Play (Native)** memakai decoder software Android (`c2.android.*` / `OMX.google.*`) tanpa perlu transcode server. Mode `SW` manual kini juga benar-benar memprioritaskan decoder software.
+- **Fallback Anti-HTTP 403 di `GitHubUpdater`:** Jika `api.github.com` terkena batas 60 request/jam per IP (HTTP 403/429), pengecekan pembaruan otomatis beralih ke redirect web `github.com/.../releases/latest` yang bebas rate-limit.
+
 ## [v0.3.5] — 2026-12-08
 
 - **Decoder FFmpeg Native Resmi Jellyfin (`media3-ffmpeg-decoder:1.5.0+1`):** Menambahkan ekstensi decoder FFmpeg resmi yang dipakai Findroid ke `core-player` sehingga **Direct Play (Native tanpa transcode server)** kini mendukung audio **AC-3, E-AC-3, DTS, DTS-HD, TrueHD, FLAC, ALAC, Opus, dan Vorbis** langsung di perangkat melalui mode `HW+` maupun `SW`.

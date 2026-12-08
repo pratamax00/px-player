@@ -39,10 +39,16 @@ class GitHubUpdater(
             }
 
             val code = conn.responseCode
+            if (code == 403 || code == 429) {
+                conn.disconnect()
+                return@runCatching checkLatestViaWebRedirect()
+            }
             if (code == 404) {
+                conn.disconnect()
                 throw IllegalStateException("Belum ada rilis publik di GitHub ($repoOwner/$repoName).")
             }
             if (code !in 200..299) {
+                conn.disconnect()
                 throw IllegalStateException("GitHub API mengembalikan status HTTP $code.")
             }
 
@@ -80,6 +86,51 @@ class GitHubUpdater(
                 isNewerThanCurrent = isVersionNewer(tag, BuildConfig.VERSION_NAME)
             )
         }
+    }
+
+    /**
+     * Fallback bebas rate-limit saat api.github.com mengembalikan HTTP 403/429 (limit 60 req/jam per IP).
+     * Membaca redirect 302 dari https://github.com/<owner>/<repo>/releases/latest -> .../releases/tag/<tag>.
+     */
+    private fun checkLatestViaWebRedirect(): ReleaseInfo {
+        val webUrl = URL("https://github.com/$repoOwner/$repoName/releases/latest")
+        val conn = (webUrl.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            instanceFollowRedirects = false
+            connectTimeout = 10_000
+            readTimeout = 10_000
+            setRequestProperty("User-Agent", "PX-Player/${BuildConfig.VERSION_NAME}")
+        }
+        val code = conn.responseCode
+        val location = conn.getHeaderField("Location").orEmpty()
+        conn.disconnect()
+
+        if (code !in 300..399 || !location.contains("/releases/tag/")) {
+            throw IllegalStateException("GitHub membatasi permintaan sementara (HTTP 403). Coba lagi beberapa menit lagi.")
+        }
+        val tag = location.substringAfterLast("/releases/tag/").substringBefore("?").trim()
+        val apkUrl = "https://github.com/$repoOwner/$repoName/releases/download/$tag/PX-Player-$tag.apk"
+        val apkSize = runCatching {
+            val head = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "HEAD"
+                instanceFollowRedirects = true
+                connectTimeout = 8_000
+                readTimeout = 8_000
+                setRequestProperty("User-Agent", "PX-Player/${BuildConfig.VERSION_NAME}")
+            }
+            val len = head.contentLengthLong.coerceAtLeast(0L)
+            head.disconnect()
+            len
+        }.getOrDefault(0L)
+
+        return ReleaseInfo(
+            tagName = tag,
+            title = "PX-Player $tag",
+            changelog = "Pembaruan terbaru $tag tersedia di GitHub Releases.",
+            apkDownloadUrl = apkUrl,
+            apkSizeBytes = apkSize,
+            isNewerThanCurrent = isVersionNewer(tag, BuildConfig.VERSION_NAME)
+        )
     }
 
     suspend fun downloadApk(

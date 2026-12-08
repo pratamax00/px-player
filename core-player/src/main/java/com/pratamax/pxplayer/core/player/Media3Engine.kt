@@ -18,6 +18,7 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
 import com.pratamax.pxplayer.core.storage.AspectRatioMode
@@ -37,16 +38,41 @@ class Media3Engine(private val context: Context) : PxPlaybackEngine {
         private set
 
     private var loudnessEnhancer: LoudnessEnhancer? = null
+    private val blacklistedCodecs = linkedSetOf<String>()
+    private var forceSoftwareFallbackForCurrentMedia = false
+
+    private fun buildCodecSelector(preferSoftware: Boolean): MediaCodecSelector {
+        return MediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
+            val all = MediaCodecSelector.DEFAULT.getDecoderInfos(
+                mimeType,
+                requiresSecureDecoder,
+                requiresTunnelingDecoder
+            )
+            val filtered = if (blacklistedCodecs.isEmpty()) all else all.filterNot { it.name in blacklistedCodecs }
+            val candidates = if (filtered.isNotEmpty()) filtered else all
+            if (preferSoftware) {
+                candidates.sortedByDescending { info ->
+                    info.softwareOnly ||
+                        info.name.startsWith("c2.android.", ignoreCase = true) ||
+                        info.name.startsWith("OMX.google.", ignoreCase = true)
+                }
+            } else {
+                candidates
+            }
+        }
+    }
 
     private fun buildExoPlayer(decoderMode: DecoderMode, httpHeaders: Map<String, String>): ExoPlayer {
-        val extMode = when (decoderMode) {
-            DecoderMode.HW -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
-            DecoderMode.HW_PLUS -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
-            DecoderMode.SW -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+        val preferSw = decoderMode == DecoderMode.SW || forceSoftwareFallbackForCurrentMedia
+        val extMode = when {
+            preferSw -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+            decoderMode == DecoderMode.HW -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
+            else -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
         }
         val renderersFactory = DefaultRenderersFactory(context).apply {
             setExtensionRendererMode(extMode)
             setEnableDecoderFallback(true)
+            setMediaCodecSelector(buildCodecSelector(preferSoftware = preferSw))
         }
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
@@ -129,6 +155,31 @@ class Media3Engine(private val context: Context) : PxPlaybackEngine {
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            val isDecoderErr = error.errorCode in setOf(
+                PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+                PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+                PlaybackException.ERROR_CODE_DECODING_FAILED,
+                PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+                PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
+            )
+            val currentMedia = _state.value.media
+            if (isDecoderErr && !forceSoftwareFallbackForCurrentMedia && currentMedia != null) {
+                val rawMsg = "${error.localizedMessage.orEmpty()} ${error.cause?.localizedMessage.orEmpty()}"
+                Regex("(c2\\.[a-zA-Z0-9._-]+|OMX\\.[a-zA-Z0-9._-]+)").find(rawMsg)?.value?.let { codecName ->
+                    if (!codecName.startsWith("c2.android.", ignoreCase = true) &&
+                        !codecName.startsWith("OMX.google.", ignoreCase = true)
+                    ) {
+                        blacklistedCodecs.add(codecName)
+                    }
+                }
+                forceSoftwareFallbackForCurrentMedia = true
+                val resumePos = exoPlayer?.currentPosition?.takeIf { it > 0L } ?: currentMedia.startPositionMs
+                val curSpeed = _state.value.playbackSpeed
+                loadInternal(currentMedia.copy(startPositionMs = resumePos), DecoderMode.SW, resetFallback = false)
+                setSpeed(curSpeed)
+                return
+            }
+
             val detail = error.cause?.localizedMessage?.takeIf { it.isNotBlank() }
                 ?: error.localizedMessage
                 ?: "Gagal memutar berkas media"
@@ -149,7 +200,14 @@ class Media3Engine(private val context: Context) : PxPlaybackEngine {
     }
 
     override fun load(media: PlayableMedia, decoderMode: DecoderMode) {
+        loadInternal(media, decoderMode, resetFallback = true)
+    }
+
+    private fun loadInternal(media: PlayableMedia, decoderMode: DecoderMode, resetFallback: Boolean) {
         release()
+        if (resetFallback) {
+            forceSoftwareFallbackForCurrentMedia = false
+        }
         val player = buildExoPlayer(decoderMode, media.httpHeaders)
         exoPlayer = player
         _state.update {
