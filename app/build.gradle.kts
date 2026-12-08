@@ -12,8 +12,8 @@ android {
         applicationId = "com.pratamax.pxplayer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "0.3.7"
+        versionCode = 14
+        versionName = "0.4.0"
 
         vectorDrawables {
             useSupportLibrary = true

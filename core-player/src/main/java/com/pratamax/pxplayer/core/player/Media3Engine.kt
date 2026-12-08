@@ -1,6 +1,7 @@
 package com.pratamax.pxplayer.core.player
 
 import android.content.Context
+import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -38,6 +39,7 @@ class Media3Engine(private val context: Context) : PxPlaybackEngine {
         private set
 
     private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var equalizer: Equalizer? = null
     private val blacklistedCodecs = linkedSetOf<String>()
     private var forceSoftwareFallbackForCurrentMedia = false
 
@@ -123,6 +125,7 @@ class Media3Engine(private val context: Context) : PxPlaybackEngine {
             }
             if (playbackState == Player.STATE_READY) {
                 attachLoudnessEnhancer(player.audioSessionId)
+                attachEqualizer(player.audioSessionId)
             }
         }
 
@@ -196,6 +199,58 @@ class Media3Engine(private val context: Context) : PxPlaybackEngine {
                 setTargetGain(boost * 12)
                 enabled = boost > 0
             }
+        }
+    }
+
+    private fun attachEqualizer(audioSessionId: Int) {
+        if (audioSessionId == C.AUDIO_SESSION_ID_UNSET || audioSessionId == 0) return
+        runCatching {
+            equalizer?.release()
+            equalizer = Equalizer(0, audioSessionId).apply {
+                applyEqPresetToEffect(this, _state.value.eqPresetIndex)
+            }
+        }
+    }
+
+    private fun applyEqPresetToEffect(eq: Equalizer, presetIndex: Int) {
+        val bands = eq.numberOfBands.toInt()
+        if (bands <= 0) return
+        val range = eq.bandLevelRange
+        val minLvl = range[0].toInt()
+        val maxLvl = range[1].toInt()
+        // 5-band gain offsets (in millibels) for Normal, Bass Boost, Vocal, Cinema, Rock, Pop
+        val curves = listOf(
+            intArrayOf(0, 0, 0, 0, 0),           // 0: Normal
+            intArrayOf(450, 320, 0, 100, 200),   // 1: Bass Boost
+            intArrayOf(-150, 150, 400, 300, 50), // 2: Vocal / Dialog
+            intArrayOf(350, 150, 200, 250, 300), // 3: Cinema
+            intArrayOf(350, 200, -100, 250, 400),// 4: Rock
+            intArrayOf(-100, 250, 350, 200, -50) // 5: Pop
+        )
+        val curve = curves.getOrElse(presetIndex) { curves[0] }
+        eq.enabled = presetIndex != 0
+        for (b in 0 until bands) {
+            val mappedIdx = ((b.toFloat() / bands.coerceAtLeast(1)) * curve.size).toInt().coerceIn(0, curve.lastIndex)
+            val target = curve[mappedIdx].coerceIn(minLvl, maxLvl).toShort()
+            eq.setBandLevel(b.toShort(), target)
+        }
+    }
+
+    override fun setRepeatMode(mode: Int) {
+        val clamped = mode.coerceIn(0, 2)
+        exoPlayer?.repeatMode = when (clamped) {
+            1 -> Player.REPEAT_MODE_ONE
+            2 -> Player.REPEAT_MODE_ALL
+            else -> Player.REPEAT_MODE_OFF
+        }
+        _state.update { it.copy(repeatMode = clamped) }
+    }
+
+    override fun setEqualizerPreset(presetIndex: Int) {
+        val clamped = presetIndex.coerceIn(0, 5)
+        _state.update { it.copy(eqPresetIndex = clamped) }
+        runCatching {
+            equalizer?.let { applyEqPresetToEffect(it, clamped) }
         }
     }
 
@@ -352,6 +407,8 @@ class Media3Engine(private val context: Context) : PxPlaybackEngine {
     override fun release() {
         runCatching { loudnessEnhancer?.release() }
         loudnessEnhancer = null
+        runCatching { equalizer?.release() }
+        equalizer = null
         exoPlayer?.removeListener(playerListener)
         exoPlayer?.release()
         exoPlayer = null

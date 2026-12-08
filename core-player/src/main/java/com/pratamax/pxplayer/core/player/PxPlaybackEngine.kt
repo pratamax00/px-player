@@ -41,6 +41,8 @@ data class PlayerUiState(
     val volumeBoostPercent: Int = 100, // 0..200% khas MX Player
     val abLoopStartMs: Long? = null,
     val abLoopEndMs: Long? = null,
+    val repeatMode: Int = 0, // 0 = Off, 1 = Repeat One, 2 = Repeat All
+    val eqPresetIndex: Int = 0, // 0 = Normal, 1 = Bass Boost, 2 = Vocal, 3 = Cinema, 4 = Rock, 5 = Pop
     val audioTracks: List<MediaTrackInfo> = emptyList(),
     val subtitleTracks: List<MediaTrackInfo> = emptyList(),
     val errorMessage: String? = null
@@ -59,6 +61,8 @@ interface PxPlaybackEngine {
     fun setSpeed(speed: Float)
     fun setAspectMode(mode: AspectRatioMode)
     fun setVolumeBoostPercent(percent: Int)
+    fun setRepeatMode(mode: Int)
+    fun setEqualizerPreset(presetIndex: Int)
     fun toggleAbLoopPoint()
     fun selectAudioTrack(trackId: String)
     fun selectSubtitleTrack(trackId: String?)

@@ -51,7 +51,21 @@ data class PxPlayerSettings(
     val volumeBoostEnabled: Boolean = true,
     val jellyfinStreamMode: JellyfinStreamMode = JellyfinStreamMode.DIRECT_PLAY,
     val transcodeMaxBitrateMbps: Int = 8,
-    val activeJellyfinServerId: String = ""
+    val activeJellyfinServerId: String = "",
+    // MX Player OSD & Subtitle Customization (v0.4.0)
+    val showBatteryClock: Boolean = true,
+    val showElapsedCorner: Boolean = false,
+    val osdAutoHideSec: Int = 3,
+    val seekbarBelowControls: Boolean = false,
+    val showPrevNextButtons: Boolean = true,
+    val volumeSwipeEnabled: Boolean = true,
+    val brightnessSwipeEnabled: Boolean = true,
+    val subtitleScalePercent: Int = 105,
+    val subtitleBold: Boolean = true,
+    val subtitleColorHex: String = "#FFFFFF",
+    val subtitleBgEnabled: Boolean = false,
+    val subtitleOutlineEnabled: Boolean = true,
+    val subtitleBottomPaddingPercent: Int = 8
 )
 
 data class PxPlayerSnapshot(
@@ -189,6 +203,19 @@ class PxPlayerStore(context: Context) {
             put("jellyfinStreamMode", s.jellyfinStreamMode.name)
             put("transcodeMaxBitrateMbps", s.transcodeMaxBitrateMbps)
             put("activeJellyfinServerId", s.activeJellyfinServerId)
+            put("showBatteryClock", s.showBatteryClock)
+            put("showElapsedCorner", s.showElapsedCorner)
+            put("osdAutoHideSec", s.osdAutoHideSec)
+            put("seekbarBelowControls", s.seekbarBelowControls)
+            put("showPrevNextButtons", s.showPrevNextButtons)
+            put("volumeSwipeEnabled", s.volumeSwipeEnabled)
+            put("brightnessSwipeEnabled", s.brightnessSwipeEnabled)
+            put("subtitleScalePercent", s.subtitleScalePercent)
+            put("subtitleBold", s.subtitleBold)
+            put("subtitleColorHex", s.subtitleColorHex)
+            put("subtitleBgEnabled", s.subtitleBgEnabled)
+            put("subtitleOutlineEnabled", s.subtitleOutlineEnabled)
+            put("subtitleBottomPaddingPercent", s.subtitleBottomPaddingPercent)
         })
 
         val accArr = JSONArray()
@@ -246,7 +273,20 @@ class PxPlayerStore(context: Context) {
                 volumeBoostEnabled = sObj.optBoolean("volumeBoostEnabled", true),
                 jellyfinStreamMode = runCatching { JellyfinStreamMode.valueOf(sObj.optString("jellyfinStreamMode", "DIRECT_PLAY")) }.getOrDefault(JellyfinStreamMode.DIRECT_PLAY),
                 transcodeMaxBitrateMbps = sObj.optInt("transcodeMaxBitrateMbps", 8),
-                activeJellyfinServerId = sObj.optString("activeJellyfinServerId", "")
+                activeJellyfinServerId = sObj.optString("activeJellyfinServerId", ""),
+                showBatteryClock = sObj.optBoolean("showBatteryClock", true),
+                showElapsedCorner = sObj.optBoolean("showElapsedCorner", false),
+                osdAutoHideSec = sObj.optInt("osdAutoHideSec", 3),
+                seekbarBelowControls = sObj.optBoolean("seekbarBelowControls", false),
+                showPrevNextButtons = sObj.optBoolean("showPrevNextButtons", true),
+                volumeSwipeEnabled = sObj.optBoolean("volumeSwipeEnabled", true),
+                brightnessSwipeEnabled = sObj.optBoolean("brightnessSwipeEnabled", true),
+                subtitleScalePercent = sObj.optInt("subtitleScalePercent", 105),
+                subtitleBold = sObj.optBoolean("subtitleBold", true),
+                subtitleColorHex = sObj.optString("subtitleColorHex", "#FFFFFF"),
+                subtitleBgEnabled = sObj.optBoolean("subtitleBgEnabled", false),
+                subtitleOutlineEnabled = sObj.optBoolean("subtitleOutlineEnabled", true),
+                subtitleBottomPaddingPercent = sObj.optInt("subtitleBottomPaddingPercent", 8)
             )
 
             val accounts = mutableListOf<JellyfinServerAccount>()

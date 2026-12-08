@@ -2,6 +2,15 @@
 
 Semua perubahan penting pada proyek ini dicatat dalam berkas ini.
 
+## [v0.4.0] — 2026-12-08
+
+- **Perbaikan Total Bug HUD Volume/Kecerahan/Seek Nyangkut:** Menambahkan blok `try/finally` pada `awaitEachGesture`, flag `isGestureActive`, `hudNonce`, dan safety watchdog sehingga overlay Volume, Kecerahan, serta Seek dijamin langsung menghilang rapi begitu jari dilepas atau gesture terinterupsi sistem.
+- **OSD Semi-Transparan + Baterai, Jam & Titik Merah Indikator:** Bilah atas, quick-tools, bilah bawah, dan panel kanan sekarang berlatar semi-transparan agar video tetap terlihat jelas; menampilkan persentase baterai live (termasuk status pengisian), jam `HH.mm`, dan titik merah indikator saat fitur aktif (Pewaktu Tidur / Ekualiser).
+- **Panel Alat MX Player Lengkap (Semi-Transparan di Kanan):**
+  - **Ekualiser Audio 5-Band** nyata (`Normal`, `Bass Boost`, `Vokal`, `Sinema`, `Rock`, `Pop`).
+  - **Pengaturan Tampilan 4 Tab (`Layar | Kendali | Navigasi | Teks`):** Atur baterai/jam, waktu berlalu sudut kiri, posisi bilah kemajuan di bawah tombol, toggle per-gesture, durasi auto-hide OSD, interval FF/RW, serta kustomisasi subtitle live (ukuran `60%–180%`, tebal, warna, latar transparan/kotak, outline, batas bawah).
+  - **Pewaktu Tidur (Sleep Timer)** (`15–90 mnt` & *Berhenti di Akhir Video*), **Bookmark Video**, **Daftar Putar (Playlist)**, **Screenshot Frame (`Pictures/PX-Player`)**, dan **Repeat Mode (`Mati / Ulangi 1 / Ulangi Semua`)**.
+
 ## [v0.3.7] — 2026-12-08
 
 - **Subtitle Bersih Tanpa Background Hitam:** Mengatur `SubtitleView` pada `PlayerActivity` dengan latar belakang transparan (`Color.TRANSPARENT`), teks putih tegas, dan outline hitam tipis ala MX Player / Findroid.

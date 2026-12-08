@@ -1,13 +1,23 @@
 package com.pratamax.pxplayer
 
 import android.app.PictureInPictureParams
+import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
 import android.media.AudioManager
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
 import android.util.Rational
+import android.view.PixelCopy
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -46,9 +56,12 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Audiotrack
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Brightness6
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Info
@@ -99,6 +112,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -123,6 +137,16 @@ import com.pratamax.pxplayer.core.storage.JellyfinServerAccount
 import com.pratamax.pxplayer.core.storage.JellyfinStreamMode
 import com.pratamax.pxplayer.core.storage.PxPlayerSettings
 import com.pratamax.pxplayer.core.storage.WatchHistoryEntry
+import com.pratamax.pxplayer.ui.player.EQ_PRESET_NAMES
+import com.pratamax.pxplayer.ui.player.MxBookmarksDrawerContent
+import com.pratamax.pxplayer.ui.player.MxDisplaySettingsDrawerContent
+import com.pratamax.pxplayer.ui.player.MxDrawerPage
+import com.pratamax.pxplayer.ui.player.MxEqualizerDrawerContent
+import com.pratamax.pxplayer.ui.player.MxMainToolsGridContent
+import com.pratamax.pxplayer.ui.player.MxPlaylistDrawerContent
+import com.pratamax.pxplayer.ui.player.MxSemiTransparentRightDrawer
+import com.pratamax.pxplayer.ui.player.MxSleepTimerDrawerContent
+import com.pratamax.pxplayer.ui.player.VideoBookmark
 import com.pratamax.pxplayer.ui.theme.PxColors
 import com.pratamax.pxplayer.ui.theme.PxPlayerTheme
 import kotlinx.coroutines.CoroutineScope
@@ -130,6 +154,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
 import kotlin.math.abs
 
 @OptIn(UnstableApi::class)
@@ -238,6 +266,7 @@ class PlayerActivity : ComponentActivity() {
         setContent {
             PxPlayerTheme(themeMode = "AMOLED") {
                 val uiScope = rememberCoroutineScope()
+                var liveSettings by remember { mutableStateOf(settings) }
                 var currentPlaylistIdx by remember { mutableIntStateOf(startIndex) }
                 var activeJfItemId by remember { mutableStateOf(currentJellyfinItemId) }
                 var isSwitchingStream by remember { mutableStateOf(false) }
@@ -303,7 +332,10 @@ class PlayerActivity : ComponentActivity() {
 
                 MxPlayerWindow(
                     engine = engine,
-                    settings = settings,
+                    settings = liveSettings,
+                    onUpdateSettings = { updated ->
+                        liveSettings = app.store.updateSettings { updated }.settings
+                    },
                     isJellyfinMedia = activeJfItemId.isNotBlank() && activeJellyfinAccount != null,
                     isSwitchingStream = isSwitchingStream,
                     initialBrightness = initialBright,
@@ -311,9 +343,28 @@ class PlayerActivity : ComponentActivity() {
                     initialBgPlay = bgPlayEnabled,
                     hasPrev = playlistUris.size > 1 && currentPlaylistIdx > 0,
                     hasNext = playlistUris.size > 1 && currentPlaylistIdx < playlistUris.lastIndex,
+                    playlistTitles = playlistTitles,
+                    currentPlaylistIndex = currentPlaylistIdx,
+                    onSelectPlaylistIndex = { idx -> playAtIndex(idx) },
                     onPrev = { playAtIndex(currentPlaylistIdx - 1) },
                     onNext = { playAtIndex(currentPlaylistIdx + 1) },
                     onBack = { finish() },
+                    onShareCurrent = {
+                        val cur = engine.state.value.media
+                        if (cur != null && cur.sourceType == "LOCAL") {
+                            runCatching {
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "video/*"
+                                    putExtra(Intent.EXTRA_STREAM, cur.uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                startActivity(Intent.createChooser(intent, "Bagikan ${cur.title}"))
+                            }
+                        }
+                    },
+                    onCaptureScreenshot = { onResult ->
+                        captureScreenFrame(onResult)
+                    },
                     onSwitchJellyfinMode = { newMode, bitrateMbps ->
                         val jfAcc = activeJellyfinAccount ?: return@MxPlayerWindow
                         if (activeJfItemId.isBlank()) return@MxPlayerWindow
@@ -455,6 +506,53 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    private fun captureScreenFrame(onDone: (String) -> Unit) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            onDone("Screenshot butuh Android 8+")
+            return
+        }
+        val view = window.decorView
+        val w = view.width.coerceAtLeast(1)
+        val h = view.height.coerceAtLeast(1)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        runCatching {
+            PixelCopy.request(
+                window,
+                bmp,
+                { copyResult ->
+                    if (copyResult == PixelCopy.SUCCESS) {
+                        ioScope.launch {
+                            val saved = runCatching {
+                                val fname = "PX_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.png"
+                                val cv = ContentValues().apply {
+                                    put(MediaStore.Images.Media.DISPLAY_NAME, fname)
+                                    put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                        put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/PX-Player")
+                                    }
+                                }
+                                val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv)
+                                    ?: error("insert failed")
+                                contentResolver.openOutputStream(uri)?.use { out ->
+                                    bmp.compress(Bitmap.CompressFormat.PNG, 95, out)
+                                }
+                                true
+                            }.getOrDefault(false)
+                            Handler(Looper.getMainLooper()).post {
+                                onDone(if (saved) "Screenshot disimpan ke Pictures/PX-Player" else "Gagal menyimpan screenshot")
+                            }
+                        }
+                    } else {
+                        onDone("Gagal mengambil frame video")
+                    }
+                },
+                Handler(Looper.getMainLooper())
+            )
+        }.onFailure {
+            onDone("Gagal mengambil screenshot")
+        }
+    }
+
     private fun hideSystemBars() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).apply {
@@ -472,6 +570,7 @@ private enum class GestureAxis { UNDETERMINED, HORIZONTAL, VERTICAL_LEFT, VERTIC
 private fun MxPlayerWindow(
     engine: Media3Engine,
     settings: PxPlayerSettings,
+    onUpdateSettings: (PxPlayerSettings) -> Unit,
     isJellyfinMedia: Boolean,
     isSwitchingStream: Boolean,
     initialBrightness: Float,
@@ -479,9 +578,14 @@ private fun MxPlayerWindow(
     initialBgPlay: Boolean,
     hasPrev: Boolean,
     hasNext: Boolean,
+    playlistTitles: List<String>,
+    currentPlaylistIndex: Int,
+    onSelectPlaylistIndex: (Int) -> Unit,
     onPrev: () -> Unit,
     onNext: () -> Unit,
     onBack: () -> Unit,
+    onShareCurrent: () -> Unit,
+    onCaptureScreenshot: ((String) -> Unit) -> Unit,
     onSwitchJellyfinMode: (JellyfinStreamMode, Int) -> Unit,
     onPeriodicJellyfinPing: (Long, Boolean) -> Unit,
     onToggleOrientation: () -> Unit,
@@ -490,6 +594,7 @@ private fun MxPlayerWindow(
     onBrightnessChange: (Float) -> Unit,
     onSystemVolumeFraction: (Float) -> Unit
 ) {
+    val context = LocalContext.current
     val uiState by engine.state.collectAsState()
     var showOsd by remember { mutableStateOf(true) }
     var isLocked by remember { mutableStateOf(false) }
@@ -501,9 +606,57 @@ private fun MxPlayerWindow(
     var brightness by remember { mutableFloatStateOf(initialBrightness) }
     var volumePercent by remember { mutableFloatStateOf(initialVolumePercent) }
 
-    // Transient Overlays
+    // Live Battery & Clock (MX Player Top-Right Status)
+    var batteryPercent by remember { mutableIntStateOf(100) }
+    var isCharging by remember { mutableStateOf(false) }
+    var clockText by remember {
+        mutableStateOf(SimpleDateFormat("HH.mm", Locale.getDefault()).format(Date()))
+    }
+
+    LaunchedEffect(Unit) {
+        val fmt = SimpleDateFormat("HH.mm", Locale.getDefault())
+        while (true) {
+            clockText = fmt.format(Date())
+            runCatching {
+                val batIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                if (batIntent != null) {
+                    val lvl = batIntent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                    val scale = batIntent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+                    if (lvl >= 0) batteryPercent = (lvl * 100) / scale
+                    val status = batIntent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                    isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                        status == BatteryManager.BATTERY_STATUS_FULL
+                }
+            }
+            delay(15_000L)
+        }
+    }
+
+    // Sleep Timer & Bookmarks
+    var sleepTimerRemainingSec by remember { mutableStateOf<Int?>(null) }
+    var sleepAtEndOfVideo by remember { mutableStateOf(false) }
+    var bookmarks by remember { mutableStateOf<List<VideoBookmark>>(emptyList()) }
+
+    LaunchedEffect(sleepTimerRemainingSec != null) {
+        while (sleepTimerRemainingSec != null) {
+            delay(1000L)
+            val cur = sleepTimerRemainingSec ?: break
+            if (cur <= 1) {
+                sleepTimerRemainingSec = null
+                engine.pause()
+                break
+            } else {
+                sleepTimerRemainingSec = cur - 1
+            }
+        }
+    }
+
+    // Transient Overlays (Anti-Stuck: isGestureActive + hudNonce + finally!)
+    var isGestureActive by remember { mutableStateOf(false) }
     var activeHud by remember { mutableStateOf(ActiveGestureHud.NONE) }
+    var hudNonce by remember { mutableIntStateOf(0) }
     var centerToastText by remember { mutableStateOf<String?>(null) }
+    var toastNonce by remember { mutableIntStateOf(0) }
     var isHoldSpeedActive by remember { mutableStateOf(false) }
     var normalSpeedBeforeHold by remember { mutableFloatStateOf(1.0f) }
 
@@ -516,12 +669,18 @@ private fun MxPlayerWindow(
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
 
-    // Modal Dialogs
+    // Modal Dialogs & MX Right-Side Semi-Transparent Drawer
     var showDecoderDialog by remember { mutableStateOf(false) }
     var showJellyfinStreamDialog by remember { mutableStateOf(false) }
     var showAudioDialog by remember { mutableStateOf(false) }
     var showSubtitleDialog by remember { mutableStateOf(false) }
     var showMoreMenuDialog by remember { mutableStateOf(false) }
+    var drawerPage by remember { mutableStateOf(MxDrawerPage.NONE) }
+
+    fun flashCenterToast(msg: String) {
+        centerToastText = msg
+        toastNonce++
+    }
 
     LaunchedEffect(Unit) {
         var tick = 0
@@ -537,27 +696,43 @@ private fun MxPlayerWindow(
     }
 
     LaunchedEffect(uiState.isEnded) {
-        if (uiState.isEnded && hasNext) {
-            onNext()
+        if (uiState.isEnded) {
+            if (sleepAtEndOfVideo) {
+                sleepAtEndOfVideo = false
+                engine.pause()
+                flashCenterToast("Pewaktu Tidur: Berhenti")
+            } else if (hasNext) {
+                onNext()
+            }
         }
     }
 
-    val anyDialogOpen = showDecoderDialog || showJellyfinStreamDialog || showAudioDialog || showSubtitleDialog || showMoreMenuDialog
-    LaunchedEffect(showOsd, uiState.isPlaying, anyDialogOpen, isSwipeSeeking) {
+    val anyDialogOpen = showDecoderDialog || showJellyfinStreamDialog || showAudioDialog ||
+        showSubtitleDialog || showMoreMenuDialog || drawerPage != MxDrawerPage.NONE
+    LaunchedEffect(showOsd, uiState.isPlaying, anyDialogOpen, isSwipeSeeking, settings.osdAutoHideSec) {
         if (showOsd && uiState.isPlaying && !anyDialogOpen && !isSwipeSeeking) {
-            delay(3800L)
+            delay((settings.osdAutoHideSec.coerceIn(2, 8) * 1000L))
             showOsd = false
         }
     }
 
-    LaunchedEffect(activeHud) {
-        if (activeHud != ActiveGestureHud.NONE) {
-            delay(1000L)
+    // Anti-Stuck Watchdog: hanya hilangkan HUD setelah jari benar-benar diangkat (!isGestureActive)
+    LaunchedEffect(activeHud, hudNonce, isGestureActive) {
+        if (!isGestureActive && activeHud != ActiveGestureHud.NONE) {
+            delay(750L)
             activeHud = ActiveGestureHud.NONE
         }
     }
 
-    LaunchedEffect(centerToastText) {
+    // Safety Watchdog untuk Swipe Seek agar tidak pernah nyangkut jika gesture dibatalkan sistem
+    LaunchedEffect(isSwipeSeeking, isGestureActive) {
+        if (!isGestureActive && isSwipeSeeking) {
+            delay(150L)
+            isSwipeSeeking = false
+        }
+    }
+
+    LaunchedEffect(centerToastText, toastNonce) {
         if (centerToastText != null) {
             delay(950L)
             centerToastText = null
@@ -612,6 +787,30 @@ private fun MxPlayerWindow(
                     AspectRatioMode.STRETCH -> AspectRatioFrameLayout.RESIZE_MODE_FILL
                     AspectRatioMode.ORIGINAL_100 -> AspectRatioFrameLayout.RESIZE_MODE_FIXED_HEIGHT
                 }
+                view.subtitleView?.apply {
+                    val fgColor = runCatching { android.graphics.Color.parseColor(settings.subtitleColorHex) }
+                        .getOrDefault(android.graphics.Color.WHITE)
+                    val bgColor = if (settings.subtitleBgEnabled) android.graphics.Color.argb(145, 0, 0, 0)
+                    else android.graphics.Color.TRANSPARENT
+                    val edgeType = if (settings.subtitleOutlineEnabled) CaptionStyleCompat.EDGE_TYPE_OUTLINE
+                    else CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW
+                    val typeface = if (settings.subtitleBold) android.graphics.Typeface.DEFAULT_BOLD
+                    else android.graphics.Typeface.DEFAULT
+                    setApplyEmbeddedStyles(false)
+                    setApplyEmbeddedFontSizes(false)
+                    setStyle(
+                        CaptionStyleCompat(
+                            fgColor,
+                            bgColor,
+                            android.graphics.Color.TRANSPARENT,
+                            edgeType,
+                            android.graphics.Color.BLACK,
+                            typeface
+                        )
+                    )
+                    setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * (settings.subtitleScalePercent / 100f))
+                    setBottomPaddingFraction(settings.subtitleBottomPaddingPercent / 100f)
+                }
             }
         )
 
@@ -659,7 +858,14 @@ private fun MxPlayerWindow(
                         }
                     )
                 }
-                .pointerInput(isLocked, maxVolPercent, settings.swipeSeekEnabled, settings.pinchZoomEnabled) {
+                .pointerInput(
+                    isLocked,
+                    maxVolPercent,
+                    settings.swipeSeekEnabled,
+                    settings.pinchZoomEnabled,
+                    settings.volumeSwipeEnabled,
+                    settings.brightnessSwipeEnabled
+                ) {
                     if (isLocked) return@pointerInput
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -668,97 +874,107 @@ private fun MxPlayerWindow(
                         var axis = GestureAxis.UNDETERMINED
                         var accDx = 0f
                         var accDy = 0f
+                        isGestureActive = true
 
-                        do {
-                            val event = awaitPointerEvent()
-                            val pressed = event.changes.filter { it.pressed }
-                            if (pressed.isEmpty()) break
+                        try {
+                            do {
+                                val event = awaitPointerEvent()
+                                val pressed = event.changes.filter { it.pressed }
+                                if (pressed.isEmpty()) break
 
-                            // 2+ fingers -> Pinch Zoom & Pan
-                            if (pressed.size >= 2 && settings.pinchZoomEnabled) {
-                                if (axis == GestureAxis.HORIZONTAL && isSwipeSeeking) {
-                                    isSwipeSeeking = false
+                                // 2+ fingers -> Pinch Zoom & Pan
+                                if (pressed.size >= 2 && settings.pinchZoomEnabled) {
+                                    if (axis == GestureAxis.HORIZONTAL && isSwipeSeeking) {
+                                        isSwipeSeeking = false
+                                    }
+                                    axis = GestureAxis.PINCH_ZOOM
+                                    val z = event.calculateZoom()
+                                    val p = event.calculatePan()
+                                    if (abs(z - 1f) > 0.004f || p != Offset.Zero) {
+                                        val newScale = (zoomScale * z).coerceIn(0.5f, 2.5f)
+                                        zoomScale = newScale
+                                        panOffset = if (newScale > 1.02f) {
+                                            Offset(
+                                                x = (panOffset.x + p.x).coerceIn(-650f, 650f),
+                                                y = (panOffset.y + p.y).coerceIn(-380f, 380f)
+                                            )
+                                        } else Offset.Zero
+                                        flashCenterToast("${(newScale * 100).toInt()}%")
+                                    }
+                                    event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                    continue
                                 }
-                                axis = GestureAxis.PINCH_ZOOM
-                                val z = event.calculateZoom()
-                                val p = event.calculatePan()
-                                if (abs(z - 1f) > 0.004f || p != Offset.Zero) {
-                                    val newScale = (zoomScale * z).coerceIn(0.5f, 2.5f)
-                                    zoomScale = newScale
-                                    panOffset = if (newScale > 1.02f) {
-                                        Offset(
-                                            x = (panOffset.x + p.x).coerceIn(-650f, 650f),
-                                            y = (panOffset.y + p.y).coerceIn(-380f, 380f)
-                                        )
-                                    } else Offset.Zero
-                                    centerToastText = "${(newScale * 100).toInt()}%"
-                                }
-                                event.changes.forEach { if (it.positionChanged()) it.consume() }
-                                continue
-                            }
 
-                            if (axis == GestureAxis.PINCH_ZOOM) continue
-                            val change = pressed.first()
-                            val delta = change.positionChange()
-                            if (delta == Offset.Zero) continue
+                                if (axis == GestureAxis.PINCH_ZOOM) continue
+                                val change = pressed.first()
+                                val delta = change.positionChange()
+                                if (delta == Offset.Zero) continue
 
-                            if (axis == GestureAxis.UNDETERMINED) {
-                                accDx += delta.x
-                                accDy += delta.y
-                                if (abs(accDx) > slop || abs(accDy) > slop) {
-                                    axis = when {
-                                        zoomScale > 1.05f -> GestureAxis.PAN_ZOOMED
-                                        abs(accDx) > abs(accDy) * 1.1f && settings.swipeSeekEnabled -> {
-                                            val cur = engine.state.value.positionMs
-                                            swipeSeekStartMs = cur
-                                            swipeSeekTargetMs = cur
-                                            isSwipeSeeking = true
-                                            GestureAxis.HORIZONTAL
+                                if (axis == GestureAxis.UNDETERMINED) {
+                                    accDx += delta.x
+                                    accDy += delta.y
+                                    if (abs(accDx) > slop || abs(accDy) > slop) {
+                                        axis = when {
+                                            zoomScale > 1.05f -> GestureAxis.PAN_ZOOMED
+                                            abs(accDx) > abs(accDy) * 1.1f && settings.swipeSeekEnabled -> {
+                                                val cur = engine.state.value.positionMs
+                                                swipeSeekStartMs = cur
+                                                swipeSeekTargetMs = cur
+                                                isSwipeSeeking = true
+                                                GestureAxis.HORIZONTAL
+                                            }
+                                            startX < size.width / 2f && settings.brightnessSwipeEnabled -> GestureAxis.VERTICAL_LEFT
+                                            startX >= size.width / 2f && settings.volumeSwipeEnabled -> GestureAxis.VERTICAL_RIGHT
+                                            else -> GestureAxis.UNDETERMINED
                                         }
-                                        startX < size.width / 2f -> GestureAxis.VERTICAL_LEFT
-                                        else -> GestureAxis.VERTICAL_RIGHT
                                     }
                                 }
-                            }
 
-                            when (axis) {
-                                GestureAxis.HORIZONTAL -> {
-                                    change.consume()
-                                    val dur = engine.state.value.durationMs.coerceAtLeast(60_000L)
-                                    val spanMs = minOf(dur, 90_000L)
-                                    val stepMs = ((delta.x / size.width.coerceAtLeast(1)) * spanMs).toLong()
-                                    val maxDur = engine.state.value.durationMs.takeIf { it > 0L } ?: (swipeSeekStartMs + 3_600_000L)
-                                    swipeSeekTargetMs = (swipeSeekTargetMs + stepMs).coerceIn(0L, maxDur)
+                                when (axis) {
+                                    GestureAxis.HORIZONTAL -> {
+                                        change.consume()
+                                        val dur = engine.state.value.durationMs.coerceAtLeast(60_000L)
+                                        val spanMs = minOf(dur, 90_000L)
+                                        val stepMs = ((delta.x / size.width.coerceAtLeast(1)) * spanMs).toLong()
+                                        val maxDur = engine.state.value.durationMs.takeIf { it > 0L } ?: (swipeSeekStartMs + 3_600_000L)
+                                        swipeSeekTargetMs = (swipeSeekTargetMs + stepMs).coerceIn(0L, maxDur)
+                                    }
+                                    GestureAxis.VERTICAL_LEFT -> {
+                                        change.consume()
+                                        val dFrac = -delta.y / (size.height.coerceAtLeast(1) * 0.72f)
+                                        brightness = (brightness + dFrac).coerceIn(0.05f, 1f)
+                                        onBrightnessChange(brightness)
+                                        activeHud = ActiveGestureHud.BRIGHTNESS
+                                        hudNonce++
+                                    }
+                                    GestureAxis.VERTICAL_RIGHT -> {
+                                        change.consume()
+                                        val dVol = (-delta.y / (size.height.coerceAtLeast(1) * 0.72f)) * maxVolPercent
+                                        volumePercent = (volumePercent + dVol).coerceIn(0f, maxVolPercent)
+                                        onSystemVolumeFraction((volumePercent / 100f).coerceIn(0f, 1f))
+                                        engine.setVolumeBoostPercent(volumePercent.toInt())
+                                        activeHud = ActiveGestureHud.VOLUME
+                                        hudNonce++
+                                    }
+                                    GestureAxis.PAN_ZOOMED -> {
+                                        change.consume()
+                                        panOffset = Offset(
+                                            x = (panOffset.x + delta.x).coerceIn(-650f, 650f),
+                                            y = (panOffset.y + delta.y).coerceIn(-380f, 380f)
+                                        )
+                                    }
+                                    else -> Unit
                                 }
-                                GestureAxis.VERTICAL_LEFT -> {
-                                    change.consume()
-                                    val dFrac = -delta.y / (size.height.coerceAtLeast(1) * 0.72f)
-                                    brightness = (brightness + dFrac).coerceIn(0.05f, 1f)
-                                    onBrightnessChange(brightness)
-                                    activeHud = ActiveGestureHud.BRIGHTNESS
-                                }
-                                GestureAxis.VERTICAL_RIGHT -> {
-                                    change.consume()
-                                    val dVol = (-delta.y / (size.height.coerceAtLeast(1) * 0.72f)) * maxVolPercent
-                                    volumePercent = (volumePercent + dVol).coerceIn(0f, maxVolPercent)
-                                    onSystemVolumeFraction((volumePercent / 100f).coerceIn(0f, 1f))
-                                    engine.setVolumeBoostPercent(volumePercent.toInt())
-                                    activeHud = ActiveGestureHud.VOLUME
-                                }
-                                GestureAxis.PAN_ZOOMED -> {
-                                    change.consume()
-                                    panOffset = Offset(
-                                        x = (panOffset.x + delta.x).coerceIn(-650f, 650f),
-                                        y = (panOffset.y + delta.y).coerceIn(-380f, 380f)
-                                    )
-                                }
-                                else -> Unit
+                            } while (true)
+                        } finally {
+                            isGestureActive = false
+                            if (axis == GestureAxis.HORIZONTAL && isSwipeSeeking) {
+                                engine.seekTo(swipeSeekTargetMs)
                             }
-                        } while (true)
-
-                        if (axis == GestureAxis.HORIZONTAL && isSwipeSeeking) {
-                            engine.seekTo(swipeSeekTargetMs)
                             isSwipeSeeking = false
+                            if (activeHud != ActiveGestureHud.NONE) {
+                                hudNonce++
+                            }
                         }
                     }
                 }
@@ -888,21 +1104,39 @@ private fun MxPlayerWindow(
             }
         }
 
-        // 5. FULL MX PLAYER OSD
+        // 5. FULL MX PLAYER OSD (TRANSPARENT / SEMI-TRANSPARENT GRADIENT + BATTERY & CLOCK)
+        val batteryClockLabel = if (settings.showBatteryClock) {
+            "${if (isCharging) "⚡" else ""}${batteryPercent}%  $clockText"
+        } else ""
+        val hasRedAlertDot = sleepTimerRemainingSec != null || sleepAtEndOfVideo || uiState.eqPresetIndex != 0
+
+        if (settings.showElapsedCorner && !showOsd && !isLocked && drawerPage == MxDrawerPage.NONE) {
+            Text(
+                text = "${formatTime(uiState.positionMs)} / ${formatTime(uiState.durationMs)}",
+                style = tabularStyle,
+                color = Color(0xCCFFFFFF),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = 14.dp, top = 10.dp)
+            )
+        }
+
         AnimatedVisibility(
-            visible = !isLocked && showOsd,
+            visible = !isLocked && showOsd && drawerPage == MxDrawerPage.NONE,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize()
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // TOP BAR
+                // TOP BAR (GRADIENT SEMI-TRANSPARAN + BATERAI & JAM + TITIK MERAH)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color(0xE6000000), Color(0x99000000), Color.Transparent)
+                                listOf(Color(0x99000000), Color(0x38000000), Color.Transparent)
                             )
                         )
                         .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -922,6 +1156,31 @@ private fun MxPlayerWindow(
                         modifier = Modifier.weight(1f)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
+
+                    // Baterai & Jam (MX Style: "26%  23.18" + titik merah notifikasi aktif)
+                    if (settings.showBatteryClock) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.padding(end = 6.dp)
+                        ) {
+                            if (hasRedAlertDot) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFEF4444))
+                                )
+                            }
+                            Text(
+                                text = batteryClockLabel,
+                                style = tabularStyle,
+                                color = Color(0xE6FFFFFF),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
 
                     // Live Jellyfin Stream Mode Pill (Direct Play <-> Transcode on-the-fly!)
                     if (isJellyfinMedia) {
@@ -953,7 +1212,7 @@ private fun MxPlayerWindow(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .clickable { showDecoderDialog = true },
-                        color = Color.White,
+                        color = Color(0xD9FFFFFF),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Text(
@@ -972,12 +1231,12 @@ private fun MxPlayerWindow(
                     IconButton(onClick = { showSubtitleDialog = true }, modifier = Modifier.size(36.dp)) {
                         Icon(Icons.Rounded.Subtitles, "Subtitle", tint = Color.White, modifier = Modifier.size(20.dp))
                     }
-                    IconButton(onClick = { showMoreMenuDialog = true }, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Rounded.MoreVert, "Opsi", tint = Color.White, modifier = Modifier.size(20.dp))
+                    IconButton(onClick = { drawerPage = MxDrawerPage.MAIN_GRID }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Rounded.MoreVert, "Alat MX", tint = Color.White, modifier = Modifier.size(20.dp))
                     }
                 }
 
-                // COLLAPSIBLE QUICK STRIP
+                // COLLAPSIBLE QUICK STRIP (SEMI-TRANSPARAN ALA MX PLAYER 1.jpeg)
                 Row(
                     modifier = Modifier
                         .padding(horizontal = 14.dp)
@@ -990,9 +1249,9 @@ private fun MxPlayerWindow(
                             .size(30.dp)
                             .clip(CircleShape)
                             .clickable { quickToolsExpanded = !quickToolsExpanded },
-                        color = Color(0xB3141414),
+                        color = Color(0x66000000),
                         shape = CircleShape,
-                        border = BorderStroke(1.dp, Color(0xFF333333))
+                        border = BorderStroke(1.dp, Color(0x44FFFFFF))
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
@@ -1005,7 +1264,12 @@ private fun MxPlayerWindow(
                     }
 
                     if (quickToolsExpanded) {
-                        MxQuickActionChip(Icons.Rounded.ScreenRotation, "Rotasi", onClick = onToggleOrientation)
+                        MxQuickActionChip(
+                            icon = Icons.Rounded.Equalizer,
+                            label = if (uiState.eqPresetIndex == 0) "EQ" else EQ_PRESET_NAMES[uiState.eqPresetIndex].substringBefore(" "),
+                            activeColor = if (uiState.eqPresetIndex != 0) PxColors.DirectPlayGreen else null
+                        ) { drawerPage = MxDrawerPage.EQUALIZER }
+
                         MxQuickActionChip(
                             icon = Icons.Rounded.Speed,
                             label = "${uiState.playbackSpeed}x",
@@ -1014,8 +1278,14 @@ private fun MxPlayerWindow(
                             val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
                             val next = speeds[(speeds.indexOf(uiState.playbackSpeed).coerceAtLeast(0) + 1) % speeds.size]
                             engine.setSpeed(next)
-                            centerToastText = "Kecepatan ${next}x"
+                            flashCenterToast("Kecepatan ${next}x")
                         }
+
+                        MxQuickActionChip(Icons.Rounded.CameraAlt, "Foto") {
+                            showOsd = false
+                            onCaptureScreenshot { msg -> flashCenterToast(msg) }
+                        }
+
                         MxQuickActionChip(
                             icon = Icons.Rounded.Headphones,
                             label = "Latar",
@@ -1023,22 +1293,38 @@ private fun MxPlayerWindow(
                         ) {
                             bgPlay = !bgPlay
                             onToggleBgPlay(bgPlay)
-                            centerToastText = if (bgPlay) "Putar Latar: AKTIF" else "Putar Latar: MATI"
+                            flashCenterToast(if (bgPlay) "Putar Latar: AKTIF" else "Putar Latar: MATI")
                         }
+
+                        MxQuickActionChip(Icons.Rounded.ScreenRotation, "Rotasi", onClick = onToggleOrientation)
+
+                        val sleepLabel = when {
+                            sleepAtEndOfVideo -> "Akhir"
+                            sleepTimerRemainingSec != null -> "${(sleepTimerRemainingSec!! + 59) / 60}m"
+                            else -> "Tidur"
+                        }
+                        MxQuickActionChip(
+                            icon = Icons.Rounded.Bedtime,
+                            label = sleepLabel,
+                            activeColor = if (sleepTimerRemainingSec != null || sleepAtEndOfVideo) PxColors.TranscodeAmber else null
+                        ) { drawerPage = MxDrawerPage.SLEEP_TIMER }
+
                         MxQuickActionChip(
                             icon = Icons.Rounded.Repeat,
                             label = when {
                                 uiState.abLoopEndMs != null -> "A-B"
                                 uiState.abLoopStartMs != null -> "Set B"
-                                else -> "Ulang"
+                                else -> "A-B"
                             },
                             activeColor = if (uiState.abLoopStartMs != null) PxColors.TranscodeAmber else null
                         ) { engine.toggleAbLoopPoint() }
+
                         MxQuickActionChip(
                             icon = Icons.Rounded.Nightlight,
                             label = "Malam",
                             activeColor = if (nightMode) PxColors.TranscodeAmber else null
                         ) { nightMode = !nightMode }
+
                         MxQuickActionChip(
                             icon = if (uiState.isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
                             label = if (uiState.isMuted) "Bisu" else "Suara",
@@ -1049,17 +1335,8 @@ private fun MxPlayerWindow(
 
                 Spacer(modifier = Modifier.weight(1f))
 
-                // BOTTOM TRANSPORT BAR
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Transparent, Color(0xB3000000), Color(0xEB000000))
-                            )
-                        )
-                        .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 14.dp)
-                ) {
+                // BOTTOM TRANSPORT BAR (SEMI-TRANSPARAN GRADIENT)
+                val seekbarSection: @Composable () -> Unit = {
                     val dur = uiState.durationMs.coerceAtLeast(1L)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1100,9 +1377,9 @@ private fun MxPlayerWindow(
                             modifier = Modifier.clickable { showRemainingTime = !showRemainingTime }
                         )
                     }
+                }
 
-                    Spacer(modifier = Modifier.height(4.dp))
-
+                val controlsSection: @Composable () -> Unit = {
                     Box(modifier = Modifier.fillMaxWidth()) {
                         IconButton(
                             onClick = { isLocked = true },
@@ -1116,13 +1393,15 @@ private fun MxPlayerWindow(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(24.dp)
                         ) {
-                            IconButton(onClick = onPrev, enabled = hasPrev) {
-                                Icon(
-                                    imageVector = Icons.Rounded.SkipPrevious,
-                                    contentDescription = "Sebelumnya",
-                                    tint = if (hasPrev) Color.White else Color(0x44FFFFFF),
-                                    modifier = Modifier.size(30.dp)
-                                )
+                            if (settings.showPrevNextButtons) {
+                                IconButton(onClick = onPrev, enabled = hasPrev) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SkipPrevious,
+                                        contentDescription = "Sebelumnya",
+                                        tint = if (hasPrev) Color.White else Color(0x44FFFFFF),
+                                        modifier = Modifier.size(30.dp)
+                                    )
+                                }
                             }
                             Surface(
                                 modifier = Modifier
@@ -1141,13 +1420,15 @@ private fun MxPlayerWindow(
                                     )
                                 }
                             }
-                            IconButton(onClick = onNext, enabled = hasNext) {
-                                Icon(
-                                    imageVector = Icons.Rounded.SkipNext,
-                                    contentDescription = "Berikutnya",
-                                    tint = if (hasNext) Color.White else Color(0x44FFFFFF),
-                                    modifier = Modifier.size(30.dp)
-                                )
+                            if (settings.showPrevNextButtons) {
+                                IconButton(onClick = onNext, enabled = hasNext) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SkipNext,
+                                        contentDescription = "Berikutnya",
+                                        tint = if (hasNext) Color.White else Color(0x44FFFFFF),
+                                        modifier = Modifier.size(30.dp)
+                                    )
+                                }
                             }
                         }
 
@@ -1164,17 +1445,19 @@ private fun MxPlayerWindow(
                                     if (zoomScale != 1f || panOffset != Offset.Zero) {
                                         zoomScale = 1f
                                         panOffset = Offset.Zero
-                                        centerToastText = "RESET 100%"
+                                        flashCenterToast("RESET 100%")
                                     } else {
                                         val modes = AspectRatioMode.entries
                                         val next = modes[(modes.indexOf(uiState.aspectMode) + 1) % modes.size]
                                         engine.setAspectMode(next)
-                                        centerToastText = when (next) {
-                                            AspectRatioMode.FIT -> "PAS LAYAR"
-                                            AspectRatioMode.CROP -> "POTONG (CROP)"
-                                            AspectRatioMode.STRETCH -> "RENTANGKAN"
-                                            AspectRatioMode.ORIGINAL_100 -> "UKURAN 100%"
-                                        }
+                                        flashCenterToast(
+                                            when (next) {
+                                                AspectRatioMode.FIT -> "PAS LAYAR"
+                                                AspectRatioMode.CROP -> "POTONG (CROP)"
+                                                AspectRatioMode.STRETCH -> "RENTANGKAN"
+                                                AspectRatioMode.ORIGINAL_100 -> "UKURAN 100%"
+                                            }
+                                        )
                                     }
                                 }
                             ) {
@@ -1183,6 +1466,188 @@ private fun MxPlayerWindow(
                         }
                     }
                 }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, Color(0x33000000), Color(0x9E000000))
+                            )
+                        )
+                        .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 14.dp)
+                ) {
+                    if (settings.seekbarBelowControls) {
+                        controlsSection()
+                        Spacer(modifier = Modifier.height(4.dp))
+                        seekbarSection()
+                    } else {
+                        seekbarSection()
+                        Spacer(modifier = Modifier.height(4.dp))
+                        controlsSection()
+                    }
+                }
+            }
+        }
+
+        // 5B. PANEL KANAN SEMI-TRANSPARAN MX PLAYER (2.jpeg - 13.jpeg)
+        MxSemiTransparentRightDrawer(
+            visible = drawerPage != MxDrawerPage.NONE,
+            elapsedText = "${formatTime(uiState.positionMs)} / ${formatTime(uiState.durationMs)}",
+            batteryClockText = batteryClockLabel,
+            hasActiveAlertDot = hasRedAlertDot,
+            onDismiss = { drawerPage = MxDrawerPage.NONE }
+        ) {
+            when (drawerPage) {
+                MxDrawerPage.MAIN_GRID -> {
+                    val sleepLabel = when {
+                        sleepAtEndOfVideo -> "Akhir Video"
+                        sleepTimerRemainingSec != null -> "${(sleepTimerRemainingSec!! + 59) / 60} mnt"
+                        else -> null
+                    }
+                    MxMainToolsGridContent(
+                        longPressSpeed = settings.longPressSpeed,
+                        eqActive = uiState.eqPresetIndex != 0,
+                        sleepTimerLabel = sleepLabel,
+                        repeatMode = uiState.repeatMode,
+                        nightMode = nightMode,
+                        hasPlaylist = playlistTitles.size > 1,
+                        onAspectRatio = {
+                            val modes = AspectRatioMode.entries
+                            val next = modes[(modes.indexOf(uiState.aspectMode) + 1) % modes.size]
+                            engine.setAspectMode(next)
+                            drawerPage = MxDrawerPage.NONE
+                            flashCenterToast(next.name.replace("_", " "))
+                        },
+                        onCycleLongPressSpeed = {
+                            val opts = listOf(1.5f, 2.0f, 2.5f, 3.0f)
+                            val next = opts[(opts.indexOf(settings.longPressSpeed).coerceAtLeast(0) + 1) % opts.size]
+                            onUpdateSettings(settings.copy(longPressSpeed = next))
+                            flashCenterToast("Tekan Tahan: ${next}x")
+                        },
+                        onOpenDisplaySettings = { drawerPage = MxDrawerPage.DISPLAY_SETTINGS },
+                        onOpenPlaylist = { drawerPage = MxDrawerPage.PLAYLIST },
+                        onOpenEqualizer = { drawerPage = MxDrawerPage.EQUALIZER },
+                        onOpenSleepTimer = { drawerPage = MxDrawerPage.SLEEP_TIMER },
+                        onOpenBookmarks = { drawerPage = MxDrawerPage.BOOKMARKS },
+                        onCaptureScreenshot = {
+                            drawerPage = MxDrawerPage.NONE
+                            showOsd = false
+                            onCaptureScreenshot { msg -> flashCenterToast(msg) }
+                        },
+                        onCycleRepeat = {
+                            val next = (uiState.repeatMode + 1) % 3
+                            engine.setRepeatMode(next)
+                            flashCenterToast(
+                                when (next) {
+                                    1 -> "Ulangi 1 Video"
+                                    2 -> "Ulangi Semua"
+                                    else -> "Ulangi: Mati"
+                                }
+                            )
+                        },
+                        onToggleNightMode = {
+                            nightMode = !nightMode
+                            flashCenterToast(if (nightMode) "Mode Malam: AKTIF" else "Mode Malam: MATI")
+                        },
+                        onToggleOrientation = {
+                            drawerPage = MxDrawerPage.NONE
+                            onToggleOrientation()
+                        },
+                        onShare = {
+                            drawerPage = MxDrawerPage.NONE
+                            onShareCurrent()
+                        },
+                        onShowMediaInfo = {
+                            drawerPage = MxDrawerPage.NONE
+                            showMoreMenuDialog = true
+                        },
+                        onLockScreen = {
+                            drawerPage = MxDrawerPage.NONE
+                            isLocked = true
+                        }
+                    )
+                }
+
+                MxDrawerPage.DISPLAY_SETTINGS -> {
+                    MxDisplaySettingsDrawerContent(
+                        settings = settings,
+                        currentBrightness = brightness,
+                        onBrightnessChange = {
+                            brightness = it
+                            onBrightnessChange(it)
+                        },
+                        onUpdateSettings = onUpdateSettings,
+                        onBack = { drawerPage = MxDrawerPage.MAIN_GRID }
+                    )
+                }
+
+                MxDrawerPage.EQUALIZER -> {
+                    MxEqualizerDrawerContent(
+                        selectedPreset = uiState.eqPresetIndex,
+                        onSelectPreset = { idx ->
+                            engine.setEqualizerPreset(idx)
+                            flashCenterToast("EQ: ${EQ_PRESET_NAMES[idx]}")
+                        },
+                        onBack = { drawerPage = MxDrawerPage.MAIN_GRID }
+                    )
+                }
+
+                MxDrawerPage.SLEEP_TIMER -> {
+                    MxSleepTimerDrawerContent(
+                        remainingMinutes = sleepTimerRemainingSec?.let { (it + 59) / 60 },
+                        stopAtEndOfVideo = sleepAtEndOfVideo,
+                        onSelectMinutes = { mins ->
+                            sleepAtEndOfVideo = false
+                            sleepTimerRemainingSec = mins?.times(60)
+                            flashCenterToast(if (mins != null) "Tidur dalam $mins menit" else "Pewaktu Tidur Mati")
+                            drawerPage = MxDrawerPage.NONE
+                        },
+                        onToggleEndOfVideo = {
+                            sleepTimerRemainingSec = null
+                            sleepAtEndOfVideo = !sleepAtEndOfVideo
+                            flashCenterToast(if (sleepAtEndOfVideo) "Berhenti di Akhir Video" else "Pewaktu Tidur Mati")
+                            drawerPage = MxDrawerPage.NONE
+                        },
+                        onBack = { drawerPage = MxDrawerPage.MAIN_GRID }
+                    )
+                }
+
+                MxDrawerPage.BOOKMARKS -> {
+                    MxBookmarksDrawerContent(
+                        bookmarks = bookmarks,
+                        currentPositionLabel = formatTime(uiState.positionMs),
+                        onAddBookmark = {
+                            val pos = uiState.positionMs
+                            val label = "Bookmark ${bookmarks.size + 1} • ${formatTime(pos)}"
+                            bookmarks = bookmarks + VideoBookmark(UUID.randomUUID().toString(), pos, label)
+                            flashCenterToast("Bookmark disimpan (${formatTime(pos)})")
+                        },
+                        onJumpBookmark = { pos ->
+                            engine.seekTo(pos)
+                            drawerPage = MxDrawerPage.NONE
+                            flashCenterToast("Lompat ke ${formatTime(pos)}")
+                        },
+                        onDeleteBookmark = { id ->
+                            bookmarks = bookmarks.filterNot { it.id == id }
+                        },
+                        onBack = { drawerPage = MxDrawerPage.MAIN_GRID }
+                    )
+                }
+
+                MxDrawerPage.PLAYLIST -> {
+                    MxPlaylistDrawerContent(
+                        titles = playlistTitles,
+                        currentIndex = currentPlaylistIndex,
+                        onSelectIndex = { idx ->
+                            drawerPage = MxDrawerPage.NONE
+                            onSelectPlaylistIndex(idx)
+                        },
+                        onBack = { drawerPage = MxDrawerPage.MAIN_GRID }
+                    )
+                }
+
+                MxDrawerPage.NONE -> Unit
             }
         }
 
@@ -1467,9 +1932,9 @@ private fun MxQuickActionChip(
             .height(30.dp)
             .clip(RoundedCornerShape(999.dp))
             .clickable(onClick = onClick),
-        color = Color(0xB3141414),
+        color = Color(0x66000000),
         shape = RoundedCornerShape(999.dp),
-        border = BorderStroke(1.dp, activeColor ?: Color(0xFF303030))
+        border = BorderStroke(1.dp, activeColor ?: Color(0x44FFFFFF))
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp),
@@ -1493,9 +1958,9 @@ private fun MxGestureSideBar(
 ) {
     Surface(
         modifier = modifier.width(176.dp),
-        color = Color(0xE0121212),
+        color = Color(0xB80D0D10),
         shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, Color(0xFF2E2E2E))
+        border = BorderStroke(1.dp, Color(0x38FFFFFF))
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
