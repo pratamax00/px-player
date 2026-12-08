@@ -548,7 +548,7 @@ class PlayerActivity : ComponentActivity() {
                                 playlistTitles = playlistTitles,
                                 playlistKeys = playlistKeys,
                                 playlistJellyfinIds = playlistJfIds,
-                                playlistIndex = currentIndex,
+                                playlistIndex = currentPlaylistIdx,
                                 httpHeaders = m.httpHeaders
                             )
                             finish()
