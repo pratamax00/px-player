@@ -119,6 +119,19 @@ class GitHubUpdater(
         }
     }
 
+    fun cleanupCachedUpdates() {
+        runCatching {
+            val updatesDir = File(context.cacheDir, "updates")
+            if (updatesDir.exists()) {
+                updatesDir.listFiles()?.forEach { file ->
+                    if (file.isFile && file.name.endsWith(".apk", ignoreCase = true)) {
+                        file.delete()
+                    }
+                }
+            }
+        }
+    }
+
     fun launchApkInstaller(apkFile: File) {
         val uri = FileProvider.getUriForFile(
             context,

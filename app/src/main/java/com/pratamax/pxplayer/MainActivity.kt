@@ -39,6 +39,7 @@ class MainActivity : ComponentActivity() {
         val app = application as PxPlayerApplication
         val localRepo = LocalMediaRepository(this)
         val updater = GitHubUpdater(this)
+        Thread { updater.cleanupCachedUpdates() }.start()
 
         setContent {
             PxPlayerApp(
