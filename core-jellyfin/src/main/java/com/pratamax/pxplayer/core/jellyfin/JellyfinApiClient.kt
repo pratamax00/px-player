@@ -689,7 +689,9 @@ object JellyfinApiClient {
                 token = account.accessToken,
                 body = body.toString()
             )
+            Unit
         }
+        Unit
     }
 
     private fun parseItemArray(arr: JSONArray?): List<JellyfinMediaItem> {
