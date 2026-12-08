@@ -136,11 +136,14 @@ class Media3Engine(private val context: Context) : PxPlaybackEngine {
         }
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
+            @Suppress("DEPRECATION")
+            val unappliedRot = videoSize.unappliedRotationDegrees
             _state.update {
                 it.copy(
                     videoWidth = videoSize.width,
                     videoHeight = videoSize.height,
-                    videoPixelWidthHeightRatio = videoSize.pixelWidthHeightRatio.takeIf { r -> r > 0f } ?: 1f
+                    videoPixelWidthHeightRatio = videoSize.pixelWidthHeightRatio.takeIf { r -> r > 0f } ?: 1f,
+                    videoUnappliedRotation = unappliedRot
                 )
             }
         }

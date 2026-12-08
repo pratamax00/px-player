@@ -895,14 +895,22 @@ private fun MxPlayerWindow(
                     AspectRatioMode.STRETCH -> AspectRatioFrameLayout.RESIZE_MODE_FILL
                 }
                 val contentFrame = view.findViewById<AspectRatioFrameLayout>(androidx.media3.ui.R.id.exo_content_frame)
+                val prevForced = view.tag as? ForcedAspectRatio ?: ForcedAspectRatio.AUTO
                 val forced = uiState.forcedAspectRatio.ratio
                 if (forced != null) {
                     contentFrame?.setAspectRatio(forced)
-                } else if (uiState.videoWidth > 0 && uiState.videoHeight > 0) {
-                    val naturalRatio = (uiState.videoWidth.toFloat() * uiState.videoPixelWidthHeightRatio) / uiState.videoHeight.toFloat()
-                    if (naturalRatio > 0.1f && naturalRatio < 10f) {
-                        contentFrame?.setAspectRatio(naturalRatio)
+                    view.tag = uiState.forcedAspectRatio
+                } else if (prevForced != ForcedAspectRatio.AUTO) {
+                    if (uiState.videoWidth > 0 && uiState.videoHeight > 0) {
+                        var naturalRatio = (uiState.videoWidth.toFloat() * uiState.videoPixelWidthHeightRatio) / uiState.videoHeight.toFloat()
+                        if (uiState.videoUnappliedRotation == 90 || uiState.videoUnappliedRotation == 270) {
+                            if (naturalRatio > 0f) naturalRatio = 1f / naturalRatio
+                        }
+                        if (naturalRatio > 0.1f && naturalRatio < 10f) {
+                            contentFrame?.setAspectRatio(naturalRatio)
+                        }
                     }
+                    view.tag = ForcedAspectRatio.AUTO
                 }
                 view.subtitleView?.apply {
                     val fgColor = runCatching { android.graphics.Color.parseColor(settings.subtitleColorHex) }
@@ -1344,7 +1352,11 @@ private fun MxPlayerWindow(
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Text(
-                            text = uiState.decoderMode.name.replace("_", "+"),
+                            text = when (uiState.decoderMode) {
+                                DecoderMode.HW_PLUS -> "HW+"
+                                DecoderMode.HW -> "HW"
+                                DecoderMode.SW -> "SW"
+                            },
                             color = Color.Black,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.ExtraBold,

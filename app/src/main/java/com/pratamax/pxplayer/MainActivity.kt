@@ -10,11 +10,11 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -27,7 +27,7 @@ import com.pratamax.pxplayer.ui.PxPlayerApp
 import java.io.File
 import kotlin.concurrent.thread
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     private var refreshNonce by mutableIntStateOf(0)
     private var toastFeedback by mutableStateOf<String?>(null)

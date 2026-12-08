@@ -1,12 +1,10 @@
 package com.pratamax.pxplayer.ui.screens
 
-import android.app.Activity
-import android.app.KeyguardManager
 import android.content.Context
-import android.net.Uri
+import android.content.ContextWrapper
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,13 +33,12 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,9 +53,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import com.pratamax.pxplayer.core.sources.LocalVideoItem
 import com.pratamax.pxplayer.ui.components.CircleIconAction
 import com.pratamax.pxplayer.ui.theme.PxColors
+
+private tailrec fun Context.findFragmentActivity(): FragmentActivity? = when (this) {
+    is FragmentActivity -> this
+    is ContextWrapper -> baseContext.findFragmentActivity()
+    else -> null
+}
 
 @Composable
 fun PrivateFolderScreen(
@@ -71,26 +76,56 @@ fun PrivateFolderScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val activity = remember(context) { context.findFragmentActivity() }
     var isUnlocked by remember { mutableStateOf(false) }
     var isSettingNewPin by remember { mutableStateOf(!hasPinConfigured) }
     var firstPinDraft by remember { mutableStateOf<String?>(null) }
     var enteredPin by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
-    val deviceCredentialLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            isUnlocked = true
-            errorMsg = null
-        }
+    val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+        BiometricManager.Authenticators.BIOMETRIC_WEAK or
+        BiometricManager.Authenticators.DEVICE_CREDENTIAL
+
+    val canUseBiometric = remember(context, activity) {
+        if (activity == null) false
+        else BiometricManager.from(context).canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS
     }
 
-    val keyguardManager = remember {
-        context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+    fun launchBiometricPrompt() {
+        val host = activity ?: return
+        val executor = ContextCompat.getMainExecutor(host)
+        val prompt = BiometricPrompt(
+            host,
+            executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    isUnlocked = true
+                    errorMsg = null
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    if (errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
+                        errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON
+                    ) {
+                        errorMsg = errString.toString()
+                    }
+                }
+            }
+        )
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("Buka Folder Privat")
+            .setSubtitle("Gunakan sidik jari, wajah, atau kunci layar")
+            .setAllowedAuthenticators(authenticators)
+            .build()
+        prompt.authenticate(info)
     }
-    val canUseDeviceLock = remember(keyguardManager) {
-        keyguardManager?.isDeviceSecure == true
+
+    // Otomatis tampilkan dialog sidik jari/wajah saat membuka Folder Privat yang sudah ada PIN
+    LaunchedEffect(Unit) {
+        if (!isSettingNewPin && !isUnlocked && canUseBiometric) {
+            launchBiometricPrompt()
+        }
     }
 
     BackHandler { onBack() }
@@ -118,7 +153,7 @@ fun PrivateFolderScreen(
                         color = PxColors.TextPrimary
                     )
                     Text(
-                        text = if (isUnlocked) "${privateVideos.size} video terlindungi" else "Terkunci dengan PIN / Biometrik",
+                        text = if (isUnlocked) "${privateVideos.size} video terlindungi" else "Terkunci dengan PIN & Biometrik",
                         fontSize = 11.5.sp,
                         color = PxColors.TextMuted
                     )
@@ -152,7 +187,6 @@ fun PrivateFolderScreen(
         Spacer(modifier = Modifier.height(16.dp))
 
         if (!isUnlocked) {
-            // PIN SETUP / UNLOCK KEYPAD
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -179,7 +213,7 @@ fun PrivateFolderScreen(
                 val promptTitle = when {
                     isSettingNewPin && firstPinDraft == null -> "Buat PIN Folder Privat (4 Digit)"
                     isSettingNewPin && firstPinDraft != null -> "Ulangi PIN untuk Konfirmasi"
-                    else -> "Masukkan PIN Folder Privat"
+                    else -> "Masukkan PIN atau Sidik Jari"
                 }
                 Text(
                     text = promptTitle,
@@ -193,13 +227,13 @@ fun PrivateFolderScreen(
                     Text(
                         text = errorMsg.orEmpty(),
                         fontSize = 12.sp,
-                        color = PxColors.Destructive
+                        color = PxColors.Destructive,
+                        textAlign = TextAlign.Center
                     )
                 }
 
                 Spacer(modifier = Modifier.height(20.dp))
 
-                // 4 PIN Dots
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     repeat(4) { idx ->
                         val filled = idx < enteredPin.length
@@ -260,27 +294,23 @@ fun PrivateFolderScreen(
                             row.forEach { key ->
                                 when (key) {
                                     "BIO" -> {
-                                        if (!isSettingNewPin && canUseDeviceLock) {
+                                        if (!isSettingNewPin && canUseBiometric) {
                                             Surface(
                                                 modifier = Modifier
                                                     .size(64.dp)
                                                     .clip(CircleShape)
-                                                    .clickable {
-                                                        @Suppress("DEPRECATION")
-                                                        val intent = keyguardManager?.createConfirmDeviceCredentialIntent(
-                                                            "Buka Folder Privat",
-                                                            "Verifikasi sidik jari atau kunci layar untuk membuka video privat"
-                                                        )
-                                                        if (intent != null) {
-                                                            deviceCredentialLauncher.launch(intent)
-                                                        }
-                                                    },
+                                                    .clickable { launchBiometricPrompt() },
                                                 color = PxColors.Surface,
                                                 shape = CircleShape,
-                                                border = BorderStroke(1.dp, PxColors.Border)
+                                                border = BorderStroke(1.dp, PxColors.DirectPlayGreen)
                                             ) {
                                                 Box(contentAlignment = Alignment.Center) {
-                                                    Icon(Icons.Rounded.Fingerprint, "Biometrik", tint = PxColors.DirectPlayGreen, modifier = Modifier.size(26.dp))
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Fingerprint,
+                                                        contentDescription = "Buka dengan Biometrik",
+                                                        tint = PxColors.DirectPlayGreen,
+                                                        modifier = Modifier.size(28.dp)
+                                                    )
                                                 }
                                             }
                                         } else {
@@ -333,7 +363,6 @@ fun PrivateFolderScreen(
                 }
             }
         } else {
-            // UNLOCKED PRIVATE VIDEOS LIST
             if (privateVideos.isEmpty()) {
                 Column(
                     modifier = Modifier

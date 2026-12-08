@@ -41,6 +41,7 @@ data class PlayerUiState(
     val videoWidth: Int = 0,
     val videoHeight: Int = 0,
     val videoPixelWidthHeightRatio: Float = 1f,
+    val videoUnappliedRotation: Int = 0,
     val playbackSpeed: Float = 1.0f,
     val aspectMode: AspectRatioMode = AspectRatioMode.FIT,
     val forcedAspectRatio: ForcedAspectRatio = ForcedAspectRatio.AUTO,

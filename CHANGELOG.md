@@ -2,6 +2,11 @@
 
 Semua perubahan penting pada proyek ini dicatat dalam berkas ini.
 
+## [v0.6.1] — 2026-12-09
+
+- **Perbaikan Video Potret & HandBrake "Pas ke Layar" (Sesuai MX Player):** Menghapus penimpaan `AspectRatioFrameLayout.setAspectRatio()` di mode `Otomatis` yang sebelumnya menimpa rotasi potret `90°/270°` menjadi kotak, menambahkan opsi rasio potret **`9:16`** & **`3:4`**, serta memperbaiki teks lencana `HW+` di bilah atas.
+- **Biometrik Native (Sidik Jari / Wajah) untuk Folder Privat:** Menggunakan `androidx.biometric:biometric:1.1.0` (`BiometricPrompt`) sehingga prompt Sidik Jari / Face Unlock sistem muncul otomatis saat membuka Folder Privat (tetap dengan fallback PIN 4 digit).
+
 ## [v0.6.0] — 2026-12-09
 
 - **Perbaikan Bug Hold `2.0x` Seek Mundur ~2 Detik:** Mengisolasi gesture hold kecepatan `2.0x` agar geseran mikro jari selama layar ditahan tidak lagi memicu `HORIZONTAL_SEEK` saat jari dilepas.

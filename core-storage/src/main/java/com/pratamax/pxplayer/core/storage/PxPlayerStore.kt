@@ -12,9 +12,11 @@ enum class AspectRatioMode { FIT, STRETCH, CROP, ORIGINAL_100, CUSTOM }
 enum class ForcedAspectRatio(val label: String, val ratio: Float?) {
     AUTO("Otomatis", null),
     R_16_9("16:9", 16f / 9f),
+    R_9_16("9:16", 9f / 16f),
     R_18_9("18:9", 18f / 9f),
     R_21_9("21:9", 21f / 9f),
-    R_4_3("4:3", 4f / 3f)
+    R_4_3("4:3", 4f / 3f),
+    R_3_4("3:4", 3f / 4f)
 }
 enum class SortOrderMode { DATE_DESC, NAME_ASC, SIZE_DESC, DURATION_DESC }
 enum class NetworkProtocol { SMB, WEBDAV, HTTP_INDEX }

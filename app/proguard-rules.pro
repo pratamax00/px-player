@@ -32,3 +32,7 @@
 -dontwarn javax.naming.**
 -dontwarn javax.security.**
 
+# Keep AndroidX BiometricPrompt
+-keep class androidx.biometric.** { *; }
+
+
