@@ -156,7 +156,11 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column {
-                val decBadge = settings.decoderMode.name.replace("_", "+")
+                val decBadge = when (settings.decoderMode) {
+                    DecoderMode.HW_PLUS -> "HW+"
+                    DecoderMode.HW -> "HW"
+                    DecoderMode.SW -> "SW"
+                }
                 val decSub = when (settings.decoderMode) {
                     DecoderMode.HW_PLUS -> "Akselerasi hardware + fallback ekstensi"
                     DecoderMode.HW -> "Murni decoder hardware sistem"
@@ -180,6 +184,19 @@ fun SettingsScreen(
                     onInfoClick = {
                         infoDialogContent = "Lanjutkan Otomatis" to
                             "Menyimpan posisi detik terakhir setiap video baik di Lokal maupun Jellyfin."
+                    }
+                )
+
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = PxColors.Divider)
+
+                SettingToggleRowItem(
+                    title = "Auto-Orientasi Pintar",
+                    subtitle = "Video potret otomatis tegak, film landscape otomatis miring",
+                    checked = settings.smartAutoOrientation,
+                    onCheckedChange = { onUpdateSettings(settings.copy(smartAutoOrientation = it)) },
+                    onInfoClick = {
+                        infoDialogContent = "Auto-Orientasi Pintar" to
+                            "Mendeteksi rasio video secara otomatis saat diputar: video potret (9:16) langsung tampil potret, film landscape (16:9) langsung landscape."
                     }
                 )
 

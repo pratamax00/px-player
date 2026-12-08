@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.media.AudioManager
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
@@ -29,6 +30,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -98,6 +100,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -115,8 +118,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.positionChanged
@@ -124,6 +130,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -509,6 +517,13 @@ class PlayerActivity : ComponentActivity() {
                             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                         }
                     },
+                    onApplySmartOrientation = { isPortrait ->
+                        requestedOrientation = if (isPortrait) {
+                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                        } else {
+                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        }
+                    },
                     onToggleBgPlay = { enabled -> bgPlayEnabled = enabled },
                     onEnterPip = { enterPipMode() },
                     onBrightnessChange = { value ->
@@ -697,6 +712,7 @@ private fun MxPlayerWindow(
     onSwitchJellyfinMode: (JellyfinStreamMode, Int) -> Unit,
     onPeriodicJellyfinPing: (Long, Boolean) -> Unit,
     onToggleOrientation: () -> Unit,
+    onApplySmartOrientation: (Boolean) -> Unit,
     onToggleBgPlay: (Boolean) -> Unit,
     onEnterPip: () -> Unit,
     onBrightnessChange: (Float) -> Unit,
@@ -773,6 +789,85 @@ private fun MxPlayerWindow(
     var swipeSeekStartMs by remember { mutableLongStateOf(0L) }
     var swipeSeekTargetMs by remember { mutableLongStateOf(0L) }
 
+    // Seekbar Scrub Thumbnail Preview (v0.7.0)
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubPreviewMs by remember { mutableLongStateOf(0L) }
+    var scrubFraction by remember { mutableFloatStateOf(0f) }
+    var scrubPreviewBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var seekbarRowWidthPx by remember { mutableIntStateOf(0) }
+    val scrubFrameCache = remember(uiState.media?.mediaKey) { android.util.LruCache<Long, Bitmap>(24) }
+
+    // Smart Auto-Orientation: terapkan 1x per video berdasarkan dimensi asli + rotasi
+    var lastSmartOrientKey by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(
+        uiState.media?.mediaKey,
+        uiState.videoWidth,
+        uiState.videoHeight,
+        uiState.videoUnappliedRotation,
+        settings.smartAutoOrientation
+    ) {
+        val mKey = uiState.media?.mediaKey ?: return@LaunchedEffect
+        if (!settings.smartAutoOrientation || lastSmartOrientKey == mKey) return@LaunchedEffect
+        if (uiState.videoWidth > 0 && uiState.videoHeight > 0) {
+            val rotated = uiState.videoUnappliedRotation == 90 || uiState.videoUnappliedRotation == 270
+            val effW = if (rotated) uiState.videoHeight else uiState.videoWidth
+            val effH = if (rotated) uiState.videoWidth else uiState.videoHeight
+            onApplySmartOrientation(effH > effW)
+            lastSmartOrientKey = mKey
+        }
+    }
+
+    // Ekstraksi frame keyframe lokal secara asinkron saat pengguna menggeser seekbar
+    val activeMediaUri = uiState.media?.uri
+    val isLocalScrubEligible = remember(activeMediaUri) {
+        val s = activeMediaUri?.scheme?.lowercase()
+        s == "content" || s == "file"
+    }
+    var scrubRetriever by remember { mutableStateOf<MediaMetadataRetriever?>(null) }
+    DisposableEffect(activeMediaUri, isLocalScrubEligible) {
+        val r = if (isLocalScrubEligible && activeMediaUri != null) {
+            runCatching {
+                MediaMetadataRetriever().apply { setDataSource(context, activeMediaUri) }
+            }.getOrNull()
+        } else null
+        scrubRetriever = r
+        onDispose {
+            runCatching { r?.release() }
+            scrubRetriever = null
+        }
+    }
+    LaunchedEffect(isScrubbing, scrubPreviewMs, scrubRetriever) {
+        if (!isScrubbing) {
+            scrubPreviewBitmap = null
+            return@LaunchedEffect
+        }
+        val ret = scrubRetriever ?: return@LaunchedEffect
+        val secKey = (scrubPreviewMs / 1000L).coerceAtLeast(0L)
+        scrubFrameCache.get(secKey)?.let { cached ->
+            scrubPreviewBitmap = cached
+            return@LaunchedEffect
+        }
+        delay(35L)
+        val bmp = kotlinx.coroutines.withContext(Dispatchers.IO) {
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                    ret.getScaledFrameAtTime(
+                        secKey * 1_000_000L,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                        280,
+                        160
+                    )
+                } else {
+                    ret.getFrameAtTime(secKey * 1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                }
+            }.getOrNull()
+        }
+        if (bmp != null) {
+            scrubFrameCache.put(secKey, bmp)
+            scrubPreviewBitmap = bmp
+        }
+    }
+
     // Pinch Zoom & Pan
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
@@ -820,8 +915,8 @@ private fun MxPlayerWindow(
 
     val anyDialogOpen = showDecoderDialog || showJellyfinStreamDialog || showAudioDialog ||
         showSubtitleDialog || showZoomDialog || showSpeedDialog || showQuickBarCustomizeDialog || showMoreMenuDialog || drawerPage != MxDrawerPage.NONE
-    LaunchedEffect(showOsd, uiState.isPlaying, anyDialogOpen, isSwipeSeeking, settings.osdAutoHideSec) {
-        if (showOsd && uiState.isPlaying && !anyDialogOpen && !isSwipeSeeking) {
+    LaunchedEffect(showOsd, uiState.isPlaying, anyDialogOpen, isSwipeSeeking, isScrubbing, settings.osdAutoHideSec) {
+        if (showOsd && uiState.isPlaying && !anyDialogOpen && !isSwipeSeeking && !isScrubbing) {
             delay((settings.osdAutoHideSec.coerceIn(2, 8) * 1000L))
             showOsd = false
         }
@@ -1593,39 +1688,112 @@ private fun MxPlayerWindow(
                 // BOTTOM TRANSPORT BAR (SEMI-TRANSPARAN GRADIENT)
                 val seekbarSection: @Composable () -> Unit = {
                     val dur = uiState.durationMs.coerceAtLeast(1L)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = formatTime(uiState.positionMs),
-                            style = tabularStyle,
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        MxSlimSeekBar(
-                            positionMs = uiState.positionMs,
-                            durationMs = dur,
-                            onSeekTo = { engine.seekTo(it) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(26.dp)
-                        )
-                        val rightTime = if (showRemainingTime && uiState.durationMs > 0L) {
-                            "−${formatTime((uiState.durationMs - uiState.positionMs).coerceAtLeast(0L))}"
-                        } else {
-                            formatTime(uiState.durationMs)
+                    val shownPosMs = if (isScrubbing) scrubPreviewMs else uiState.positionMs
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        // Thumbnail Preview Melayang di atas Seekbar saat menggeser (v0.7.0)
+                        if (isScrubbing) {
+                            val cardWidthPx = with(androidx.compose.ui.platform.LocalDensity.current) { 136.dp.toPx() }
+                            val maxOffset = (seekbarRowWidthPx - cardWidthPx).coerceAtLeast(0f)
+                            val targetOffsetX = (scrubFraction * seekbarRowWidthPx - cardWidthPx / 2f).coerceIn(0f, maxOffset)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 8.dp)
+                            ) {
+                                Surface(
+                                    modifier = Modifier
+                                        .offset { IntOffset(targetOffsetX.toInt(), 0) }
+                                        .width(136.dp)
+                                        .height(if (scrubPreviewBitmap != null) 80.dp else 38.dp),
+                                    color = Color(0xE60F0F12),
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.2.dp, Color(0x80FFFFFF))
+                                ) {
+                                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        val bmp = scrubPreviewBitmap
+                                        if (bmp != null) {
+                                            Image(
+                                                bitmap = bmp.asImageBitmap(),
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomCenter)
+                                                    .padding(bottom = 4.dp)
+                                                    .clip(RoundedCornerShape(4.dp))
+                                                    .background(Color(0xCC000000))
+                                                    .padding(horizontal = 6.dp, vertical = 1.dp)
+                                            ) {
+                                                Text(
+                                                    text = formatTime(scrubPreviewMs),
+                                                    style = tabularStyle,
+                                                    color = Color.White,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        } else {
+                                            Text(
+                                                text = formatTime(scrubPreviewMs),
+                                                style = tabularStyle,
+                                                color = Color.White,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
-                        Text(
-                            text = rightTime,
-                            style = tabularStyle,
-                            color = Color(0xFFD4D4D4),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.clickable { showRemainingTime = !showRemainingTime }
-                        )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onSizeChanged { seekbarRowWidthPx = it.width },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = formatTime(shownPosMs),
+                                style = tabularStyle,
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            MxSlimSeekBar(
+                                positionMs = shownPosMs,
+                                durationMs = dur,
+                                onSeekTo = { engine.seekTo(it) },
+                                onScrubStart = { isScrubbing = true },
+                                onScrubChange = { ms, frac ->
+                                    isScrubbing = true
+                                    scrubPreviewMs = ms
+                                    scrubFraction = frac
+                                },
+                                onScrubEnd = { finalMs ->
+                                    isScrubbing = false
+                                    engine.seekTo(finalMs)
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(26.dp)
+                            )
+                            val rightTime = if (showRemainingTime && uiState.durationMs > 0L) {
+                                "−${formatTime((uiState.durationMs - shownPosMs).coerceAtLeast(0L))}"
+                            } else {
+                                formatTime(uiState.durationMs)
+                            }
+                            Text(
+                                text = rightTime,
+                                style = tabularStyle,
+                                color = Color(0xFFD4D4D4),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.clickable { showRemainingTime = !showRemainingTime }
+                            )
+                        }
                     }
                 }
 
@@ -2603,10 +2771,14 @@ private fun MxSlimSeekBar(
     positionMs: Long,
     durationMs: Long,
     onSeekTo: (Long) -> Unit,
+    onScrubStart: () -> Unit = {},
+    onScrubChange: (Long, Float) -> Unit = { _, _ -> },
+    onScrubEnd: (Long) -> Unit = onSeekTo,
     modifier: Modifier = Modifier
 ) {
     val safeDur = durationMs.coerceAtLeast(1L)
     val fraction = (positionMs.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f)
+    var lastDragMs by remember { mutableLongStateOf(positionMs) }
     Box(
         modifier = modifier
             .pointerInput(safeDur) {
@@ -2616,10 +2788,20 @@ private fun MxSlimSeekBar(
                 }
             }
             .pointerInput(safeDur) {
-                detectHorizontalDragGestures { change, _ ->
+                detectHorizontalDragGestures(
+                    onDragStart = { startOffset ->
+                        val ratio = (startOffset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        lastDragMs = (ratio * safeDur).toLong()
+                        onScrubStart()
+                        onScrubChange(lastDragMs, ratio)
+                    },
+                    onDragEnd = { onScrubEnd(lastDragMs) },
+                    onDragCancel = { onScrubEnd(lastDragMs) }
+                ) { change, _ ->
                     change.consume()
                     val ratio = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                    onSeekTo((ratio * safeDur).toLong())
+                    lastDragMs = (ratio * safeDur).toLong()
+                    onScrubChange(lastDragMs, ratio)
                 }
             },
         contentAlignment = Alignment.Center

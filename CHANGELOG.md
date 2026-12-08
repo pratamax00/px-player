@@ -2,6 +2,11 @@
 
 Semua perubahan penting pada proyek ini dicatat dalam berkas ini.
 
+## [v0.7.0] — 2026-12-09
+
+- **Auto-Orientasi Pintar (Smart Auto-Rotation):** Mendeteksi dimensi video + rotasi otomatis saat dibuka — video potret (`9:16` HP/Reels) otomatis tampil potret dan film landscape (`16:9`) otomatis masuk landscape. Dapat dinyalakan/matikan di **Setelan → Auto-Orientasi Pintar**, dan tombol rotasi manual tetap bebas digunakan kapan saja.
+- **Thumbnail Preview Saat Geser Seekbar (Scrub Preview):** Menampilkan kartu pratinjau frame video secara instan (`LruCache` + `MediaMetadataRetriever` keyframe) beserta stempel waktu tepat di atas jari saat menggeser seekbar pada video lokal, serta stempel waktu melayang yang mulus untuk stream Jellyfin/jaringan.
+
 ## [v0.6.1] — 2026-12-09
 
 - **Perbaikan Video Potret & HandBrake "Pas ke Layar" (Sesuai MX Player):** Menghapus penimpaan `AspectRatioFrameLayout.setAspectRatio()` di mode `Otomatis` yang sebelumnya menimpa rotasi potret `90°/270°` menjadi kotak, menambahkan opsi rasio potret **`9:16`** & **`3:4`**, serta memperbaiki teks lencana `HW+` di bilah atas.

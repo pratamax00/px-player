@@ -91,7 +91,9 @@ data class PxPlayerSettings(
     // v0.6.0: Quick-Bar customization & Private Folder PIN
     val quickBarItems: List<String> = DEFAULT_QUICK_BAR_ITEMS,
     val privatePinHash: String = "",
-    val privateBiometricEnabled: Boolean = true
+    val privateBiometricEnabled: Boolean = true,
+    // v0.7.0: Smart Auto-Orientation
+    val smartAutoOrientation: Boolean = true
 )
 
 data class PxPlayerSnapshot(
@@ -286,6 +288,7 @@ class PxPlayerStore(context: Context) {
             put("quickBarItems", JSONArray(s.quickBarItems))
             put("privatePinHash", s.privatePinHash)
             put("privateBiometricEnabled", s.privateBiometricEnabled)
+            put("smartAutoOrientation", s.smartAutoOrientation)
         })
 
         val accArr = JSONArray()
@@ -383,7 +386,8 @@ class PxPlayerStore(context: Context) {
                     }
                 },
                 privatePinHash = sObj.optString("privatePinHash", ""),
-                privateBiometricEnabled = sObj.optBoolean("privateBiometricEnabled", true)
+                privateBiometricEnabled = sObj.optBoolean("privateBiometricEnabled", true),
+                smartAutoOrientation = sObj.optBoolean("smartAutoOrientation", true)
             )
 
             val accounts = mutableListOf<JellyfinServerAccount>()
