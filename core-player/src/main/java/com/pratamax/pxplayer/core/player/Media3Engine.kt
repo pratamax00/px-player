@@ -3,6 +3,7 @@ package com.pratamax.pxplayer.core.player
 import android.content.Context
 import android.media.audiofx.LoudnessEnhancer
 import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -18,6 +19,7 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
 import com.pratamax.pxplayer.core.storage.AspectRatioMode
 import com.pratamax.pxplayer.core.storage.DecoderMode
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,17 +52,25 @@ class Media3Engine(private val context: Context) : PxPlaybackEngine {
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(20_000)
-            .setUserAgent("PX-Player/0.3.1 (Android)")
+            .setUserAgent("PX-Player/0.3.5 (Android)")
             .apply {
                 if (httpHeaders.isNotEmpty()) {
                     setDefaultRequestProperties(httpHeaders)
                 }
             }
         val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
-        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+        val extractorsFactory = DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
+        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
+        val audioAttrs = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
 
         return ExoPlayer.Builder(context, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
+            .setAudioAttributes(audioAttrs, true)
+            .setHandleAudioBecomingNoisy(true)
             .build()
             .apply {
                 addListener(playerListener)

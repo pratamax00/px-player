@@ -2,6 +2,11 @@
 
 Semua perubahan penting pada proyek ini dicatat dalam berkas ini.
 
+## [v0.3.5] — 2026-12-08
+
+- **Decoder FFmpeg Native Resmi Jellyfin (`media3-ffmpeg-decoder:1.5.0+1`):** Menambahkan ekstensi decoder FFmpeg resmi yang dipakai Findroid ke `core-player` sehingga **Direct Play (Native tanpa transcode server)** kini mendukung audio **AC-3, E-AC-3, DTS, DTS-HD, TrueHD, FLAC, ALAC, Opus, dan Vorbis** langsung di perangkat melalui mode `HW+` maupun `SW`.
+- **Optimasi `Media3Engine` untuk Direct Play MKV/MP4:** Menambahkan `DefaultExtractorsFactory` (`constantBitrateSeekingEnabled`), `AudioAttributes` film/media, dan `handleAudioBecomingNoisy`.
+
 ## [v0.3.4] — 2026-12-08
 
 - **Perbaikan Pemutaran Video Jellyfin (`PlaybackInfo` + `/stream.{container}` + MIME HLS):** Mode `Direct Play` kini memanggil `/Items/{id}/PlaybackInfo` untuk memperoleh `mediaSourceId`, `playSessionId`, dan ekstensi kontainer asli (`/Videos/{id}/stream.mkv` atau `.mp4`) ala Findroid, serta menetapkan MIME `application/x-mpegURL` secara eksplisit di `Media3Engine` untuk stream HLS.
