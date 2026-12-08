@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -59,6 +60,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -67,6 +69,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,6 +82,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -218,6 +222,7 @@ fun JellyfinLibraryScreen(
             initialBitrateMbps = defaultBitrateMbps,
             isResolving = isResolvingStream,
             onBack = { openedMovie = null },
+            onNotify = onNotify,
             onPlay = { chosenMode, chosenMbps, audioIdx, subIdx, startFromZero ->
                 onUpdateDefaultStreamMode(chosenMode, chosenMbps)
                 scope.launch {
@@ -263,6 +268,7 @@ fun JellyfinLibraryScreen(
             isResolving = isResolvingStream,
             onBack = { openedSeries = null },
             onOpenStreamPolicy = { showStreamPolicyDialog = true },
+            onNotify = onNotify,
             onPlayEpisode = { ep, allEpisodes, epIndex ->
                 scope.launch {
                     isResolvingStream = true
@@ -854,11 +860,16 @@ private fun JellyfinMovieDetailView(
     initialBitrateMbps: Int,
     isResolving: Boolean,
     onBack: () -> Unit,
+    onNotify: (String) -> Unit,
     onPlay: (JellyfinStreamMode, Int, Int?, Int?, Boolean) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var detail by remember(item.id) { mutableStateOf(item) }
     var chosenMode by remember { mutableStateOf(initialMode) }
     var chosenMbps by remember { mutableIntStateOf(initialBitrateMbps) }
+    var isDownloading by remember(item.id) { mutableStateOf(false) }
+    var downloadProgress by remember(item.id) { mutableFloatStateOf(0f) }
 
     val audioTracks = remember(detail.streams) { detail.streams.filter { it.type == "Audio" } }
     val subTracks = remember(detail.streams) { detail.streams.filter { it.type == "Subtitle" } }
@@ -1042,6 +1053,70 @@ private fun JellyfinMovieDetailView(
                 }
             }
 
+            Spacer(modifier = Modifier.height(8.dp))
+            Button(
+                onClick = {
+                    if (isDownloading) return@Button
+                    scope.launch {
+                        isDownloading = true
+                        downloadProgress = 0f
+                        onNotify("Mengunduh ${detail.name} ke penyimpanan lokal...")
+                        JellyfinApiClient.downloadItemOffline(
+                            context = context,
+                            account = account,
+                            item = detail
+                        ) { p -> downloadProgress = p }
+                            .onSuccess { savedName ->
+                                onNotify("Tersimpan offline di Movies/PX-Player: $savedName")
+                            }
+                            .onFailure { err ->
+                                onNotify(err.message ?: "Gagal mengunduh video dari Jellyfin")
+                            }
+                        isDownloading = false
+                    }
+                },
+                enabled = !isDownloading && !isResolving,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PxColors.Surface,
+                    contentColor = PxColors.DirectPlayGreen
+                ),
+                border = BorderStroke(1.dp, if (isDownloading) PxColors.DirectPlayGreen else PxColors.Border)
+            ) {
+                if (isDownloading) {
+                    CircularProgressIndicator(
+                        color = PxColors.DirectPlayGreen,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Mengunduh Offline (${(downloadProgress * 100).toInt()}%)",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                } else {
+                    Icon(Icons.Rounded.Download, null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Unduh Offline (Movies/PX-Player)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            if (isDownloading) {
+                Spacer(modifier = Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    progress = { downloadProgress.coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp)),
+                    color = PxColors.DirectPlayGreen,
+                    trackColor = PxColors.SurfaceElevated
+                )
+            }
+
             if (detail.overview.isNotBlank()) {
                 SectionLabel("Sinopsis")
                 Text(
@@ -1091,12 +1166,17 @@ private fun JellyfinSeriesDetailView(
     isResolving: Boolean,
     onBack: () -> Unit,
     onOpenStreamPolicy: () -> Unit,
+    onNotify: (String) -> Unit,
     onPlayEpisode: (JellyfinMediaItem, List<JellyfinMediaItem>, Int) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var seasons by remember { mutableStateOf<List<JellyfinMediaItem>>(emptyList()) }
     var selectedSeason by remember { mutableStateOf<JellyfinMediaItem?>(null) }
     var episodes by remember { mutableStateOf<List<JellyfinMediaItem>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
+    var downloadingEpisodeId by remember { mutableStateOf<String?>(null) }
+    var episodeDownloadProgress by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(series.id) {
         isLoading = true
@@ -1262,6 +1342,49 @@ private fun JellyfinSeriesDetailView(
                                     )
                                 } else if (ep.techSummary.isNotBlank()) {
                                     Text(ep.techSummary, fontSize = 11.sp, color = PxColors.TextMuted)
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.width(4.dp))
+                            val isThisDownloading = downloadingEpisodeId == ep.id
+                            IconButton(
+                                onClick = {
+                                    if (downloadingEpisodeId != null) return@IconButton
+                                    scope.launch {
+                                        downloadingEpisodeId = ep.id
+                                        episodeDownloadProgress = 0f
+                                        onNotify("Mengunduh ${ep.name} untuk ditonton offline...")
+                                        JellyfinApiClient.downloadItemOffline(
+                                            context = context,
+                                            account = account,
+                                            item = ep
+                                        ) { p -> episodeDownloadProgress = p }
+                                            .onSuccess { savedName ->
+                                                onNotify("Tersimpan offline: $savedName")
+                                            }
+                                            .onFailure { err ->
+                                                onNotify(err.message ?: "Gagal mengunduh episode")
+                                            }
+                                        downloadingEpisodeId = null
+                                    }
+                                },
+                                enabled = downloadingEpisodeId == null,
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                if (isThisDownloading) {
+                                    CircularProgressIndicator(
+                                        progress = { episodeDownloadProgress.coerceIn(0.05f, 1f) },
+                                        color = PxColors.DirectPlayGreen,
+                                        strokeWidth = 2.2.dp,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Download,
+                                        contentDescription = "Unduh Offline",
+                                        tint = PxColors.TextSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
                             }
                         }

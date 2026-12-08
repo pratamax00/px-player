@@ -14,7 +14,10 @@ data class PlayableMedia(
     val sourceType: String = "LOCAL",
     val startPositionMs: Long = 0L,
     val playbackBadge: String = "LOCAL",
-    val httpHeaders: Map<String, String> = emptyMap()
+    val httpHeaders: Map<String, String> = emptyMap(),
+    val externalSubtitleUri: Uri? = null,
+    val externalSubtitleMime: String? = null,
+    val externalSubtitleLabel: String? = null
 )
 
 data class MediaTrackInfo(
@@ -66,6 +69,7 @@ interface PxPlaybackEngine {
     fun toggleAbLoopPoint()
     fun selectAudioTrack(trackId: String)
     fun selectSubtitleTrack(trackId: String?)
+    fun attachExternalSubtitle(uri: Uri, mimeType: String, label: String)
     fun switchDecoderMode(mode: DecoderMode)
     fun pollPosition()
     fun release()

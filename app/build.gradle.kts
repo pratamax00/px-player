@@ -12,8 +12,8 @@ android {
         applicationId = "com.pratamax.pxplayer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "0.4.1"
+        versionCode = 16
+        versionName = "0.5.0"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -41,8 +41,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
-            isShrinkResources = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             val ksPath = System.getenv("PXPLAYER_KEYSTORE_PATH")
             signingConfig = if (!ksPath.isNullOrBlank()) {
                 signingConfigs.getByName("release")

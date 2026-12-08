@@ -1,8 +1,12 @@
 package com.pratamax.pxplayer.core.jellyfin
 
+import android.content.ContentValues
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.util.LruCache
 import com.pratamax.pxplayer.core.storage.JellyfinServerAccount
 import com.pratamax.pxplayer.core.storage.JellyfinStreamMode
@@ -94,6 +98,12 @@ data class JellyfinMediaItem(
             .filter { it.isNotBlank() }
             .joinToString(" • ")
 }
+
+data class JellyfinMediaSegment(
+    val type: String, // "Intro", "Outro", "Recap"
+    val startMs: Long,
+    val endMs: Long
+)
 
 data class JellyfinResolvedPlayback(
     val streamUrl: String,
@@ -682,6 +692,149 @@ object JellyfinApiClient {
                     isTranscoding = true,
                     badgeLabel = "TRANSCODE ${maxBitrateMbps}M"
                 )
+            }
+        }
+    }
+
+    /**
+     * Mengambil daftar segmen Intro/Outro dari Jellyfin 10.10+ (/MediaSegments/{itemId})
+     * dengan fallback plugin Intro Skipper (/Episode/{itemId}/IntroTimestamps).
+     */
+    suspend fun getMediaSegments(
+        account: JellyfinServerAccount,
+        itemId: String
+    ): List<JellyfinMediaSegment> = withContext(Dispatchers.IO) {
+        val segments = mutableListOf<JellyfinMediaSegment>()
+        // 1. Jellyfin 10.10+ native MediaSegments API
+        runCatching {
+            val json = requestJson(
+                url = "${account.baseUrl}/MediaSegments/$itemId",
+                method = "GET",
+                deviceId = account.deviceId,
+                token = account.accessToken,
+                body = null
+            )
+            val arr = json.optJSONArray("Items") ?: JSONArray()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val type = o.optString("Type", "")
+                val startMs = (o.optLong("StartTicks", 0L) / 10_000L).coerceAtLeast(0L)
+                val endMs = (o.optLong("EndTicks", 0L) / 10_000L).coerceAtLeast(0L)
+                if (endMs > startMs && (type.equals("Intro", true) || type.equals("Outro", true) || type.equals("Recap", true))) {
+                    segments.add(JellyfinMediaSegment(type = type, startMs = startMs, endMs = endMs))
+                }
+            }
+        }
+        if (segments.isNotEmpty()) return@withContext segments
+
+        // 2. Fallback: plugin Intro Skipper klasik
+        runCatching {
+            val json = requestJson(
+                url = "${account.baseUrl}/Episode/$itemId/IntroTimestamps",
+                method = "GET",
+                deviceId = account.deviceId,
+                token = account.accessToken,
+                body = null
+            )
+            val introStart = (json.optDouble("IntroStart", 0.0) * 1000.0).toLong()
+            val introEnd = (json.optDouble("IntroEnd", 0.0) * 1000.0).toLong()
+            if (introEnd > introStart) {
+                segments.add(JellyfinMediaSegment(type = "Intro", startMs = introStart, endMs = introEnd))
+            }
+        }
+        segments
+    }
+
+    /**
+     * Mengunduh film/episode Jellyfin secara offline ke Movies/PX-Player agar langsung muncul di tab Lokal.
+     */
+    suspend fun downloadItemOffline(
+        context: Context,
+        account: JellyfinServerAccount,
+        item: JellyfinMediaItem,
+        onProgress: (Float) -> Unit
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val ext = item.container.lowercase().substringBefore(",").filter { it.isLetterOrDigit() }.ifBlank { "mkv" }
+            val safeName = buildString {
+                if (item.seriesName.isNotBlank()) append("${item.seriesName} ")
+                if (item.episodeCode.isNotBlank()) append("${item.episodeCode} - ")
+                append(item.name)
+            }.replace(Regex("[/\\\\:*?\"<>|]"), "_").take(80).trim().ifBlank { "Jellyfin_${item.id}" }
+            val fileName = "$safeName.$ext"
+            val mime = when (ext) {
+                "mp4", "m4v" -> "video/mp4"
+                "webm" -> "video/webm"
+                else -> "video/x-matroska"
+            }
+
+            val downloadUrl = "${account.baseUrl}/Items/${item.id}/Download?api_key=${enc(account.accessToken)}"
+            val cv = ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Video.Media.MIME_TYPE, mime)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/PX-Player")
+                    put(MediaStore.Video.Media.IS_PENDING, 1)
+                }
+            }
+            val resolver = context.contentResolver
+            val targetUri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, cv)
+                ?: error("Gagal membuat berkas tujuan di penyimpanan.")
+
+            try {
+                var currentUrl = downloadUrl
+                var conn: HttpURLConnection? = null
+                for (hop in 0 until 5) {
+                    val c = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 15_000
+                        readTimeout = 30_000
+                        instanceFollowRedirects = false
+                        setRequestProperty("User-Agent", USER_AGENT)
+                        setRequestProperty("Authorization", buildAuthHeader(account.deviceId, account.accessToken))
+                        setRequestProperty("X-Emby-Token", account.accessToken)
+                    }
+                    val code = c.responseCode
+                    if (code in listOf(301, 302, 303, 307, 308)) {
+                        val loc = c.getHeaderField("Location")
+                        c.disconnect()
+                        if (loc.isNullOrBlank()) error("Redirect gagal")
+                        currentUrl = URL(URL(currentUrl), loc).toString()
+                        continue
+                    }
+                    if (code !in 200..299) {
+                        c.disconnect()
+                        error("Server menolak unduhan (HTTP $code)")
+                    }
+                    conn = c
+                    break
+                }
+                val activeConn = conn ?: error("Gagal menghubungi server untuk unduhan")
+                val total = activeConn.contentLengthLong.coerceAtLeast(1L)
+                var downloaded = 0L
+
+                activeConn.inputStream.use { input ->
+                    resolver.openOutputStream(targetUri)?.use { output ->
+                        val buf = ByteArray(16 * 1024)
+                        while (true) {
+                            val r = input.read(buf)
+                            if (r <= 0) break
+                            output.write(buf, 0, r)
+                            downloaded += r
+                            onProgress((downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f))
+                        }
+                    } ?: error("Tidak dapat menulis berkas video")
+                }
+                activeConn.disconnect()
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val doneCv = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
+                    resolver.update(targetUri, doneCv, null, null)
+                }
+                onProgress(1f)
+                fileName
+            } catch (e: Exception) {
+                runCatching { resolver.delete(targetUri, null, null) }
+                throw e
             }
         }
     }

@@ -21,6 +21,7 @@ import android.view.PixelCopy
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -128,12 +129,14 @@ import androidx.compose.ui.window.Dialog
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import com.pratamax.pxplayer.core.jellyfin.JellyfinApiClient
+import com.pratamax.pxplayer.core.jellyfin.JellyfinMediaSegment
 import com.pratamax.pxplayer.core.player.Media3Engine
 import com.pratamax.pxplayer.core.player.PlayableMedia
 import com.pratamax.pxplayer.core.storage.AspectRatioMode
@@ -159,6 +162,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -195,6 +199,65 @@ class PlayerActivity : ComponentActivity() {
     private var currentJellyfinItemId: String = ""
     private var currentJellyfinMediaSourceId: String = ""
     private var currentJellyfinSessionId: String = ""
+
+    private var rawExternalSubText: String? = null
+    private var rawExternalSubExt: String = "srt"
+    private var rawExternalSubLabel: String = "Subtitle Eksternal"
+    private var externalSubDelayMs by mutableLongStateOf(0L)
+
+    private val pickExternalSubtitleLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        runCatching {
+            val rawName = uri.lastPathSegment?.substringAfterLast('/') ?: "subtitle.srt"
+            val ext = rawName.substringAfterLast('.', "srt").lowercase()
+            val text = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                ?: return@registerForActivityResult
+            rawExternalSubText = text
+            rawExternalSubExt = ext
+            rawExternalSubLabel = rawName
+            externalSubDelayMs = 0L
+            applyExternalSubtitleWithDelay(0L)
+        }
+    }
+
+    private fun applyExternalSubtitleWithDelay(delayMs: Long) {
+        val raw = rawExternalSubText ?: return
+        externalSubDelayMs = delayMs
+        val shifted = if (delayMs == 0L || (rawExternalSubExt != "srt" && rawExternalSubExt != "vtt")) {
+            raw
+        } else {
+            shiftSrtOrVttTimestamps(raw, delayMs)
+        }
+        val subDir = File(cacheDir, "subs").apply { mkdirs() }
+        val outFile = File(subDir, "px_ext_sub.$rawExternalSubExt")
+        outFile.writeText(shifted, Charsets.UTF_8)
+        val mime = when (rawExternalSubExt) {
+            "vtt" -> MimeTypes.TEXT_VTT
+            "ass", "ssa" -> MimeTypes.TEXT_SSA
+            else -> MimeTypes.APPLICATION_SUBRIP
+        }
+        val delayTag = if (delayMs == 0L) "" else " (${if (delayMs > 0) "+" else ""}${delayMs / 1000f}s)"
+        engine.attachExternalSubtitle(Uri.fromFile(outFile), mime, "$rawExternalSubLabel$delayTag")
+    }
+
+    private fun shiftSrtOrVttTimestamps(content: String, deltaMs: Long): String {
+        val regex = Regex("(\\d{2}):(\\d{2}):(\\d{2})([,.])(\\d{3})")
+        return regex.replace(content) { m ->
+            val h = m.groupValues[1].toLong()
+            val min = m.groupValues[2].toLong()
+            val s = m.groupValues[3].toLong()
+            val sep = m.groupValues[4]
+            val ms = m.groupValues[5].toLong()
+            val total = (h * 3_600_000L + min * 60_000L + s * 1_000L + ms + deltaMs).coerceAtLeast(0L)
+            val nh = total / 3_600_000L
+            val nmin = (total % 3_600_000L) / 60_000L
+            val ns = (total % 60_000L) / 1_000L
+            val nms = total % 1_000L
+            "%02d:%02d:%02d%s%03d".format(Locale.US, nh, nmin, ns, sep, nms)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -275,6 +338,14 @@ class PlayerActivity : ComponentActivity() {
                 var currentPlaylistIdx by remember { mutableIntStateOf(startIndex) }
                 var activeJfItemId by remember { mutableStateOf(currentJellyfinItemId) }
                 var isSwitchingStream by remember { mutableStateOf(false) }
+                var mediaSegments by remember { mutableStateOf<List<JellyfinMediaSegment>>(emptyList()) }
+
+                LaunchedEffect(activeJfItemId) {
+                    val acc = activeJellyfinAccount
+                    mediaSegments = if (acc != null && activeJfItemId.isNotBlank()) {
+                        JellyfinApiClient.getMediaSegments(acc, activeJfItemId)
+                    } else emptyList()
+                }
 
                 fun playAtIndex(newIdx: Int) {
                     if (newIdx !in playlistUris.indices) return
@@ -343,6 +414,19 @@ class PlayerActivity : ComponentActivity() {
                     },
                     isJellyfinMedia = activeJfItemId.isNotBlank() && activeJellyfinAccount != null,
                     isSwitchingStream = isSwitchingStream,
+                    mediaSegments = mediaSegments,
+                    externalSubDelayMs = externalSubDelayMs,
+                    hasExternalSubtitle = rawExternalSubText != null,
+                    onPickExternalSubtitle = {
+                        pickExternalSubtitleLauncher.launch(arrayOf("*/*"))
+                    },
+                    onAdjustSubtitleDelay = { deltaMs ->
+                        val next = (externalSubDelayMs + deltaMs).coerceIn(-30_000L, 30_000L)
+                        applyExternalSubtitleWithDelay(next)
+                    },
+                    onResetSubtitleDelay = {
+                        applyExternalSubtitleWithDelay(0L)
+                    },
                     initialBrightness = initialBright,
                     initialVolumePercent = initialSysVol,
                     initialBgPlay = bgPlayEnabled,
@@ -579,6 +663,12 @@ private fun MxPlayerWindow(
     onUpdateSettings: (PxPlayerSettings) -> Unit,
     isJellyfinMedia: Boolean,
     isSwitchingStream: Boolean,
+    mediaSegments: List<JellyfinMediaSegment>,
+    externalSubDelayMs: Long,
+    hasExternalSubtitle: Boolean,
+    onPickExternalSubtitle: () -> Unit,
+    onAdjustSubtitleDelay: (Long) -> Unit,
+    onResetSubtitleDelay: () -> Unit,
     initialBrightness: Float,
     initialVolumePercent: Float,
     initialBgPlay: Boolean,
@@ -724,18 +814,15 @@ private fun MxPlayerWindow(
         }
     }
 
-    // Anti-Stuck Watchdog: hanya hilangkan HUD setelah jari benar-benar diangkat (!isGestureActive)
-    LaunchedEffect(activeHud, hudNonce, isGestureActive) {
+    // Safety Watchdog: HUD Volume/Kecerahan & Swipe Seek langsung hilang instan saat jari dilepas (!isGestureActive)
+    LaunchedEffect(activeHud, isGestureActive) {
         if (!isGestureActive && activeHud != ActiveGestureHud.NONE) {
-            delay(750L)
             activeHud = ActiveGestureHud.NONE
         }
     }
 
-    // Safety Watchdog untuk Swipe Seek agar tidak pernah nyangkut jika gesture dibatalkan sistem
     LaunchedEffect(isSwipeSeeking, isGestureActive) {
         if (!isGestureActive && isSwipeSeeking) {
-            delay(150L)
             isSwipeSeeking = false
         }
     }
@@ -980,9 +1067,7 @@ private fun MxPlayerWindow(
                                 engine.seekTo(swipeSeekTargetMs)
                             }
                             isSwipeSeeking = false
-                            if (activeHud != ActiveGestureHud.NONE) {
-                                hudNonce++
-                            }
+                            activeHud = ActiveGestureHud.NONE
                         }
                     }
                 }
@@ -1400,6 +1485,14 @@ private fun MxPlayerWindow(
                         }
 
                         MxExpandedToolItem(
+                            icon = Icons.Rounded.FastForward,
+                            label = "Lewati\n+85 dtk"
+                        ) {
+                            engine.seekBy(85_000L)
+                            flashCenterToast("+85 DETIK (OP)")
+                        }
+
+                        MxExpandedToolItem(
                             icon = Icons.Rounded.ScreenRotation,
                             label = "Rotasi\nLayar",
                             onClick = onToggleOrientation
@@ -1564,6 +1657,49 @@ private fun MxPlayerWindow(
                         seekbarSection()
                         Spacer(modifier = Modifier.height(4.dp))
                         controlsSection()
+                    }
+                }
+            }
+        }
+
+        // 5A. TOMBOL LEWATI INTRO / OUTRO OTOMATIS JELLYFIN
+        val activeSegment = remember(uiState.positionMs, mediaSegments) {
+            mediaSegments.firstOrNull { seg ->
+                uiState.positionMs in seg.startMs until seg.endMs
+            }
+        }
+        AnimatedVisibility(
+            visible = activeSegment != null && !isLocked && drawerPage == MxDrawerPage.NONE,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 20.dp, bottom = if (showOsd) 116.dp else 28.dp)
+        ) {
+            activeSegment?.let { seg ->
+                val label = when {
+                    seg.type.equals("Outro", true) -> "Lewati Outro"
+                    seg.type.equals("Recap", true) -> "Lewati Recap"
+                    else -> "Lewati Intro"
+                }
+                Surface(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable {
+                            engine.seekTo(seg.endMs)
+                            flashCenterToast(label.uppercase())
+                        },
+                    color = Color(0xD9FFFFFF),
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, Color.White)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(label, color = Color.Black, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Icon(Icons.Rounded.SkipNext, null, tint = Color.Black, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -1944,6 +2080,58 @@ private fun MxPlayerWindow(
                 ) {
                     Text(t.label, color = if (t.isSelected) PxColors.DirectPlayGreen else Color.White, fontSize = 13.5.sp)
                     if (t.isSelected) Text("✓", color = PxColors.DirectPlayGreen, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            HorizontalDivider(color = Color(0xFF222222))
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Muat Subtitle Eksternal (.srt / .vtt / .ass) dari HP
+            Button(
+                onClick = {
+                    showSubtitleDialog = false
+                    onPickExternalSubtitle()
+                },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color.White,
+                    contentColor = Color.Black
+                )
+            ) {
+                Text("Muat Subtitle dari HP (.srt / .vtt / .ass)", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+            }
+
+            // Sinkronisasi Delay Subtitle (±0.1s / ±0.5s) untuk subtitle eksternal
+            if (hasExternalSubtitle) {
+                Spacer(modifier = Modifier.height(10.dp))
+                val delaySecStr = "%+.1f dtk".format(Locale.US, externalSubDelayMs / 1000f)
+                Text("Sinkronisasi Delay Subtitle: $delaySecStr", color = Color(0xFFA3A3A3), fontSize = 11.5.sp)
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(-500L to "-0.5s", -100L to "-0.1s", 0L to "0s", 100L to "+0.1s", 500L to "+0.5s").forEach { (delta, lbl) ->
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    if (delta == 0L) onResetSubtitleDelay() else onAdjustSubtitleDelay(delta)
+                                },
+                            color = Color(0xFF222222),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(lbl, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
                 }
             }
         }

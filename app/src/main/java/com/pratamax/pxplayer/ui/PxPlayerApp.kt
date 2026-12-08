@@ -88,6 +88,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -1456,6 +1457,34 @@ private fun LocalLibraryPane(
                     )
                 }
             }
+
+            // FLOATING CIRCULAR PLAY BUTTON (56dp, persis 16.jpeg: langsung putar & lanjutkan video terakhir)
+            val quickResumeEntry = snapshot.history.firstOrNull { it.sourceType != "JELLYFIN" }
+                ?: snapshot.history.firstOrNull()
+            if (quickResumeEntry != null) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 18.dp, bottom = 18.dp)
+                        .size(56.dp)
+                        .shadow(12.dp, CircleShape)
+                        .clip(CircleShape)
+                        .pxPressClickable(pressedScale = 0.91f) {
+                            onPlayHistoryEntry(quickResumeEntry)
+                        },
+                    color = PxColors.Primary,
+                    shape = CircleShape
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = "Lanjutkan Video Terakhir",
+                            tint = PxColors.OnPrimary,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -1600,7 +1629,7 @@ private fun MxFolderListView(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 20.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 88.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (resumeEntry != null) {
@@ -1748,7 +1777,7 @@ private fun MxVideoCollectionView(
     if (isGridView) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(2),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 20.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 88.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.fillMaxSize()
@@ -1778,7 +1807,7 @@ private fun MxVideoCollectionView(
         }
     } else {
         LazyColumn(
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 20.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 88.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxSize()
         ) {

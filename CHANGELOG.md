@@ -2,6 +2,15 @@
 
 Semua perubahan penting pada proyek ini dicatat dalam berkas ini.
 
+## [v0.5.0] — 2026-12-09
+
+- **HUD Volume & Kecerahan Langsung Hilang Saat Jari Dilepas:** Menyamakan perilaku overlay Volume dan Kecerahan dengan Seek & Percepatan `2.0x` — begitu jari diangkat, HUD langsung menghilang tanpa jeda menggantung.
+- **Floating Play Button (Lanjut Terakhir Diputar ala MX Player):** Menambahkan tombol Play bulat melayang (`56dp`) di sudut kanan bawah tab **Lokal** untuk langsung melanjutkan video terakhir beserta posisi menit terakhirnya dalam 1 ketukan.
+- **Subtitle Eksternal (`.srt` / `.vtt` / `.ass`) & Sinkronisasi Delay (`±0.1s` / `±0.5s`):** Kini bisa memilih berkas subtitle eksternal langsung dari dialog Subtitle di dalam Player serta menggeser timing subtitle (`-0.5s`, `-0.1s`, `0s`, `+0.1s`, `+0.5s`) secara instan.
+- **Auto Skip Intro / Outro Jellyfin + Tombol Cepat `+85 dtk` Anime:** Mendukung endpoint `/MediaSegments/{itemId}` (Jellyfin 10.10+) dan fallback plugin Intro Skipper dengan tombol melayang `"Lewati Intro"` / `"Lewati Outro"` / `"Lewati Recap"`, plus tombol cepat `+85 dtk` di Quick-Bar.
+- **Unduh Offline Jellyfin (`Movies/PX-Player`):** Menambahkan tombol **Unduh Offline** dengan indikator progres langsung di halaman detail Film maupun daftar Episode Serial Jellyfin; berkas tersimpan otomatis ke `Movies/PX-Player` dan langsung muncul di tab **Lokal**.
+- **Optimasi Ukuran APK dengan R8 Shrinking:** Mengaktifkan `isMinifyEnabled = true` & `isShrinkResources = true` beserta aturan ProGuard aman untuk Media3 & decoder FFmpeg sesuai standar `px-standards`.
+
 ## [v0.4.1] — 2026-12-08
 
 - **5 Mode Perbesaran Video + Hold Dialog (Persis MX Player):** Melengkapi mode `Pas ke Layar`, `Rentangkan`, `Potong`, `100%`, dan `Kustom` (slider `50%–250%`). Ketuk singkat tombol Perbesaran untuk ganti cepat, **tekan tahan (hold)** untuk membuka dialog pilihan radio.

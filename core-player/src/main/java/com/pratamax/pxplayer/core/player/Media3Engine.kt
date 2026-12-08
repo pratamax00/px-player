@@ -3,6 +3,7 @@ package com.pratamax.pxplayer.core.player
 import android.content.Context
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
+import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -284,6 +285,14 @@ class Media3Engine(private val context: Context) : PxPlaybackEngine {
         } else if (urlStr.contains(".mpd", ignoreCase = true)) {
             itemBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
         }
+        if (media.externalSubtitleUri != null && !media.externalSubtitleMime.isNullOrBlank()) {
+            val subConfig = MediaItem.SubtitleConfiguration.Builder(media.externalSubtitleUri)
+                .setMimeType(media.externalSubtitleMime)
+                .setLabel(media.externalSubtitleLabel ?: "Subtitle Eksternal")
+                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                .build()
+            itemBuilder.setSubtitleConfigurations(listOf(subConfig))
+        }
         player.setMediaItem(itemBuilder.build())
         if (media.startPositionMs > 0L) {
             player.seekTo(media.startPositionMs)
@@ -383,6 +392,22 @@ class Media3Engine(private val context: Context) : PxPlaybackEngine {
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
             .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, tIdx))
             .build()
+    }
+
+    override fun attachExternalSubtitle(uri: Uri, mimeType: String, label: String) {
+        val currentMedia = _state.value.media ?: return
+        val currentPos = exoPlayer?.currentPosition ?: _state.value.positionMs
+        val currentSpeed = _state.value.playbackSpeed
+        load(
+            currentMedia.copy(
+                startPositionMs = currentPos,
+                externalSubtitleUri = uri,
+                externalSubtitleMime = mimeType,
+                externalSubtitleLabel = label
+            ),
+            _state.value.decoderMode
+        )
+        setSpeed(currentSpeed)
     }
 
     override fun switchDecoderMode(mode: DecoderMode) {
