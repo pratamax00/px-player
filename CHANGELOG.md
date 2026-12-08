@@ -2,6 +2,10 @@
 
 Semua perubahan penting pada proyek ini dicatat dalam berkas ini.
 
+## [v0.3.3] — 2026-12-08
+
+- **Perbaikan Ring `FloatingUpdateBanner`:** Menghapus lengkungan progress bar putih `72%` sebelum unduhan dimulai; lingkaran luar kini bersih (hanya border netral) dan progress hijau baru mulai terisi setelah tombol **Perbarui** diketuk.
+
 ## [v0.3.2] — 2026-12-08
 
 - **Mekanisme Notifikasi & Posisi Update Banner Identik PX-Clone:** Mengganti seluruh `Toast` sistem Android menjadi in-app `Scaffold` + `SnackbarHost` bergaya PX-Clone, serta menempatkan `FloatingUpdateBanner` tepat di bawah header pada tab **Lokal** maupun **Jellyfin**.

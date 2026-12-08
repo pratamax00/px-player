@@ -404,13 +404,21 @@ fun FloatingUpdateBanner(
                         modifier = Modifier.size(44.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        CircularProgressIndicator(
-                            progress = { if (isDownloading) downloadProgress.coerceIn(0.06f, 1f) else 0.72f },
-                            modifier = Modifier.size(44.dp),
-                            color = if (isDownloading) PxColors.DirectPlayGreen else PxColors.Primary,
-                            trackColor = PxColors.Border,
-                            strokeWidth = 2.6.dp
-                        )
+                        if (isDownloading) {
+                            CircularProgressIndicator(
+                                progress = { downloadProgress.coerceIn(0.02f, 1f) },
+                                modifier = Modifier.size(44.dp),
+                                color = PxColors.DirectPlayGreen,
+                                trackColor = PxColors.Border,
+                                strokeWidth = 2.6.dp
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .border(2.2.dp, PxColors.Border, CircleShape)
+                            )
+                        }
                         Surface(
                             modifier = Modifier.size(28.dp),
                             color = if (PxColors.IsDark) Color.Black else PxColors.Primary,
