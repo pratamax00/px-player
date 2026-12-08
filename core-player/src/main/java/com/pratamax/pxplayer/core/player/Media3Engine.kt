@@ -20,11 +20,14 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
 import com.pratamax.pxplayer.core.storage.AspectRatioMode
 import com.pratamax.pxplayer.core.storage.DecoderMode
+import com.pratamax.pxplayer.core.storage.ForcedAspectRatio
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,6 +44,7 @@ class Media3Engine(private val context: Context) : PxPlaybackEngine {
 
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var equalizer: Equalizer? = null
+    private val audioDelayProcessor = AudioDelayProcessor()
     private val blacklistedCodecs = linkedSetOf<String>()
     private var forceSoftwareFallbackForCurrentMedia = false
 
@@ -65,29 +69,49 @@ class Media3Engine(private val context: Context) : PxPlaybackEngine {
         }
     }
 
-    private fun buildExoPlayer(decoderMode: DecoderMode, httpHeaders: Map<String, String>): ExoPlayer {
+    private fun buildExoPlayer(decoderMode: DecoderMode, media: PlayableMedia): ExoPlayer {
+        val httpHeaders = media.httpHeaders
         val preferSw = decoderMode == DecoderMode.SW || forceSoftwareFallbackForCurrentMedia
         val extMode = when {
             preferSw -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
             decoderMode == DecoderMode.HW -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
             else -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
         }
-        val renderersFactory = DefaultRenderersFactory(context).apply {
+        val renderersFactory = object : DefaultRenderersFactory(context) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(audioDelayProcessor))
+                    .build()
+            }
+        }.apply {
             setExtensionRendererMode(extMode)
             setEnableDecoderFallback(true)
             setMediaCodecSelector(buildCodecSelector(preferSoftware = preferSw))
         }
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(20_000)
-            .setUserAgent("PX-Player/0.3.5 (Android)")
-            .apply {
-                if (httpHeaders.isNotEmpty()) {
-                    setDefaultRequestProperties(httpHeaders)
+        val dataSourceFactory = if (media.uri.scheme.equals("smb", ignoreCase = true)) {
+            SmbDataSource.Factory(
+                username = httpHeaders["X-PX-SMB-USER"].orEmpty(),
+                password = httpHeaders["X-PX-SMB-PASS"].orEmpty()
+            )
+        } else {
+            val httpFactory = DefaultHttpDataSource.Factory()
+                .setAllowCrossProtocolRedirects(true)
+                .setConnectTimeoutMs(15_000)
+                .setReadTimeoutMs(20_000)
+                .setUserAgent("PX-Player/0.6.0 (Android)")
+                .apply {
+                    if (httpHeaders.isNotEmpty()) {
+                        setDefaultRequestProperties(httpHeaders)
+                    }
                 }
-            }
-        val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
+            DefaultDataSource.Factory(context, httpFactory)
+        }
         val extractorsFactory = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
@@ -112,7 +136,13 @@ class Media3Engine(private val context: Context) : PxPlaybackEngine {
         }
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
-            _state.update { it.copy(videoWidth = videoSize.width, videoHeight = videoSize.height) }
+            _state.update {
+                it.copy(
+                    videoWidth = videoSize.width,
+                    videoHeight = videoSize.height,
+                    videoPixelWidthHeightRatio = videoSize.pixelWidthHeightRatio.takeIf { r -> r > 0f } ?: 1f
+                )
+            }
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -264,7 +294,7 @@ class Media3Engine(private val context: Context) : PxPlaybackEngine {
         if (resetFallback) {
             forceSoftwareFallbackForCurrentMedia = false
         }
-        val player = buildExoPlayer(decoderMode, media.httpHeaders)
+        val player = buildExoPlayer(decoderMode, media)
         exoPlayer = player
         _state.update {
             it.copy(
@@ -342,6 +372,10 @@ class Media3Engine(private val context: Context) : PxPlaybackEngine {
         _state.update { it.copy(aspectMode = mode) }
     }
 
+    override fun setForcedAspectRatio(ratio: ForcedAspectRatio) {
+        _state.update { it.copy(forcedAspectRatio = ratio) }
+    }
+
     override fun setVolumeBoostPercent(percent: Int) {
         val clamped = percent.coerceIn(0, 200)
         _state.update { it.copy(volumeBoostPercent = clamped) }
@@ -350,6 +384,12 @@ class Media3Engine(private val context: Context) : PxPlaybackEngine {
             loudnessEnhancer?.setTargetGain(boost * 12)
             loudnessEnhancer?.enabled = boost > 0
         }
+    }
+
+    override fun setAudioDelayMs(delayMs: Int) {
+        val clamped = delayMs.coerceIn(-1000, 1000)
+        audioDelayProcessor.setDelayMs(clamped)
+        _state.update { it.copy(audioDelayMs = clamped) }
     }
 
     override fun toggleAbLoopPoint() {

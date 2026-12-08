@@ -126,6 +126,11 @@ class MainActivity : ComponentActivity() {
                 putExtra(PlayerActivity.EXTRA_JELLYFIN_BADGE, req.jellyfinBadge)
             }
 
+            if (req.httpHeaders.isNotEmpty()) {
+                putStringArrayListExtra(PlayerActivity.EXTRA_HTTP_HEADER_KEYS, ArrayList(req.httpHeaders.keys))
+                putStringArrayListExtra(PlayerActivity.EXTRA_HTTP_HEADER_VALUES, ArrayList(req.httpHeaders.values))
+            }
+
             if (req.playlistUris.isNotEmpty()) {
                 putStringArrayListExtra(PlayerActivity.EXTRA_PLAYLIST_URIS, ArrayList(req.playlistUris))
                 putStringArrayListExtra(PlayerActivity.EXTRA_PLAYLIST_TITLES, ArrayList(req.playlistTitles))

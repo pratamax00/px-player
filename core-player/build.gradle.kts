@@ -33,4 +33,5 @@ dependencies {
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.5.0+1")
     api("androidx.media3:media3-ui:$media3Version")
     implementation("androidx.media3:media3-session:$media3Version")
+    api("eu.agno3.jcifs:jcifs-ng:2.1.10")
 }

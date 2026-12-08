@@ -23,3 +23,12 @@
 -dontwarn com.google.errorprone.annotations.**
 -dontwarn org.checkerframework.**
 -dontwarn javax.annotation.**
+
+# Keep jCIFS-ng SMB client classes & suppress optional BouncyCastle/SLF4J/JNDI warnings
+-keep class jcifs.** { *; }
+-dontwarn jcifs.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.slf4j.**
+-dontwarn javax.naming.**
+-dontwarn javax.security.**
+

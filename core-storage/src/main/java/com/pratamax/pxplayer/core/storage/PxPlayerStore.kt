@@ -9,7 +9,27 @@ enum class MediaSourceMode { UNSET, LOCAL, JELLYFIN }
 enum class DecoderMode { HW_PLUS, HW, SW }
 enum class JellyfinStreamMode { DIRECT_PLAY, SMART_AUTO, TRANSCODE }
 enum class AspectRatioMode { FIT, STRETCH, CROP, ORIGINAL_100, CUSTOM }
+enum class ForcedAspectRatio(val label: String, val ratio: Float?) {
+    AUTO("Otomatis", null),
+    R_16_9("16:9", 16f / 9f),
+    R_18_9("18:9", 18f / 9f),
+    R_21_9("21:9", 21f / 9f),
+    R_4_3("4:3", 4f / 3f)
+}
 enum class SortOrderMode { DATE_DESC, NAME_ASC, SIZE_DESC, DURATION_DESC }
+enum class NetworkProtocol { SMB, WEBDAV, HTTP_INDEX }
+
+data class NetworkServerConfig(
+    val id: String,
+    val name: String,
+    val protocol: NetworkProtocol,
+    val hostOrUrl: String,
+    val sharePath: String = "",
+    val username: String = "",
+    val password: String = ""
+)
+
+val DEFAULT_QUICK_BAR_ITEMS = listOf("SLEEP", "EQ", "BG_PLAY", "PIP", "AB_LOOP")
 
 data class JellyfinServerAccount(
     val id: String,
@@ -65,13 +85,19 @@ data class PxPlayerSettings(
     val subtitleColorHex: String = "#FFFFFF",
     val subtitleBgEnabled: Boolean = false,
     val subtitleOutlineEnabled: Boolean = true,
-    val subtitleBottomPaddingPercent: Int = 8
+    val subtitleBottomPaddingPercent: Int = 8,
+    // v0.6.0: Quick-Bar customization & Private Folder PIN
+    val quickBarItems: List<String> = DEFAULT_QUICK_BAR_ITEMS,
+    val privatePinHash: String = "",
+    val privateBiometricEnabled: Boolean = true
 )
 
 data class PxPlayerSnapshot(
     val settings: PxPlayerSettings = PxPlayerSettings(),
     val jellyfinAccounts: List<JellyfinServerAccount> = emptyList(),
     val history: List<WatchHistoryEntry> = emptyList(),
+    val privateVideoUris: List<String> = emptyList(),
+    val networkServers: List<NetworkServerConfig> = emptyList(),
     val deviceId: String = UUID.randomUUID().toString()
 ) {
     val activeJellyfinAccount: JellyfinServerAccount?
@@ -179,6 +205,45 @@ class PxPlayerStore(context: Context) {
         return updated
     }
 
+    fun hashPin(pin: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest("px_vault_$pin".toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    fun setPrivatePin(pin: String): PxPlayerSnapshot {
+        return updateSettings { it.copy(privatePinHash = hashPin(pin)) }
+    }
+
+    fun verifyPrivatePin(pin: String): Boolean {
+        val saved = load().settings.privatePinHash
+        return saved.isNotBlank() && saved == hashPin(pin)
+    }
+
+    fun setVideoPrivate(uriStr: String, makePrivate: Boolean): PxPlayerSnapshot {
+        val current = load()
+        val set = current.privateVideoUris.toMutableSet()
+        if (makePrivate) set.add(uriStr) else set.remove(uriStr)
+        val updated = current.copy(privateVideoUris = set.toList())
+        save(updated)
+        return updated
+    }
+
+    fun upsertNetworkServer(server: NetworkServerConfig): PxPlayerSnapshot {
+        val current = load()
+        val filtered = current.networkServers.filterNot { it.id == server.id }
+        val updated = current.copy(networkServers = listOf(server) + filtered)
+        save(updated)
+        return updated
+    }
+
+    fun removeNetworkServer(serverId: String): PxPlayerSnapshot {
+        val current = load()
+        val updated = current.copy(networkServers = current.networkServers.filterNot { it.id == serverId })
+        save(updated)
+        return updated
+    }
+
     private fun toJson(snapshot: PxPlayerSnapshot): String {
         val root = JSONObject()
         root.put("deviceId", snapshot.deviceId)
@@ -216,6 +281,9 @@ class PxPlayerStore(context: Context) {
             put("subtitleBgEnabled", s.subtitleBgEnabled)
             put("subtitleOutlineEnabled", s.subtitleOutlineEnabled)
             put("subtitleBottomPaddingPercent", s.subtitleBottomPaddingPercent)
+            put("quickBarItems", JSONArray(s.quickBarItems))
+            put("privatePinHash", s.privatePinHash)
+            put("privateBiometricEnabled", s.privateBiometricEnabled)
         })
 
         val accArr = JSONArray()
@@ -247,6 +315,20 @@ class PxPlayerStore(context: Context) {
             })
         }
         root.put("history", histArr)
+        root.put("privateVideoUris", JSONArray(snapshot.privateVideoUris))
+        val netArr = JSONArray()
+        snapshot.networkServers.forEach { srv ->
+            netArr.put(JSONObject().apply {
+                put("id", srv.id)
+                put("name", srv.name)
+                put("protocol", srv.protocol.name)
+                put("hostOrUrl", srv.hostOrUrl)
+                put("sharePath", srv.sharePath)
+                put("username", srv.username)
+                put("password", srv.password)
+            })
+        }
+        root.put("networkServers", netArr)
         return root.toString()
     }
 
@@ -286,7 +368,20 @@ class PxPlayerStore(context: Context) {
                 subtitleColorHex = sObj.optString("subtitleColorHex", "#FFFFFF"),
                 subtitleBgEnabled = sObj.optBoolean("subtitleBgEnabled", false),
                 subtitleOutlineEnabled = sObj.optBoolean("subtitleOutlineEnabled", true),
-                subtitleBottomPaddingPercent = sObj.optInt("subtitleBottomPaddingPercent", 8)
+                subtitleBottomPaddingPercent = sObj.optInt("subtitleBottomPaddingPercent", 8),
+                quickBarItems = buildList {
+                    val qArr = sObj.optJSONArray("quickBarItems")
+                    if (qArr != null && qArr.length() > 0) {
+                        for (i in 0 until qArr.length()) {
+                            val id = qArr.optString(i)
+                            if (id.isNotBlank()) add(id)
+                        }
+                    } else {
+                        addAll(DEFAULT_QUICK_BAR_ITEMS)
+                    }
+                },
+                privatePinHash = sObj.optString("privatePinHash", ""),
+                privateBiometricEnabled = sObj.optBoolean("privateBiometricEnabled", true)
             )
 
             val accounts = mutableListOf<JellyfinServerAccount>()
@@ -329,10 +424,41 @@ class PxPlayerStore(context: Context) {
                 }
             }
 
+            val privateUris = mutableListOf<String>()
+            val privArr = root.optJSONArray("privateVideoUris")
+            if (privArr != null) {
+                for (i in 0 until privArr.length()) {
+                    val u = privArr.optString(i)
+                    if (u.isNotBlank()) privateUris.add(u)
+                }
+            }
+
+            val netServers = mutableListOf<NetworkServerConfig>()
+            val netArr = root.optJSONArray("networkServers")
+            if (netArr != null) {
+                for (i in 0 until netArr.length()) {
+                    val o = netArr.optJSONObject(i) ?: continue
+                    netServers.add(
+                        NetworkServerConfig(
+                            id = o.optString("id"),
+                            name = o.optString("name", "Server Jaringan"),
+                            protocol = runCatching { NetworkProtocol.valueOf(o.optString("protocol", "WEBDAV")) }
+                                .getOrDefault(NetworkProtocol.WEBDAV),
+                            hostOrUrl = o.optString("hostOrUrl"),
+                            sharePath = o.optString("sharePath"),
+                            username = o.optString("username"),
+                            password = o.optString("password")
+                        )
+                    )
+                }
+            }
+
             PxPlayerSnapshot(
                 settings = settings,
                 jellyfinAccounts = accounts,
                 history = histList,
+                privateVideoUris = privateUris,
+                networkServers = netServers,
                 deviceId = devId
             )
         } catch (_: Exception) {

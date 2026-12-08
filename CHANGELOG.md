@@ -2,6 +2,15 @@
 
 Semua perubahan penting pada proyek ini dicatat dalam berkas ini.
 
+## [v0.6.0] — 2026-12-09
+
+- **Perbaikan Bug Hold `2.0x` Seek Mundur ~2 Detik:** Mengisolasi gesture hold kecepatan `2.0x` agar geseran mikro jari selama layar ditahan tidak lagi memicu `HORIZONTAL_SEEK` saat jari dilepas.
+- **Perbaikan Perbesaran Video & Rasio Aspek (Video HandBrake Kotak):** Memperbaiki mode `100%` dan menambahkan pilihan **Rasio Aspek (`Otomatis`, `16:9`, `18:9`, `21:9`, `4:3`)** + dukungan SAR (`pixelWidthHeightRatio`) di dialog Perbesaran Video agar video hasil kompresi HandBrake yang anamorphic/kotak langsung pas di layar.
+- **#1 — Folder Privat (Kunci PIN 4 Digit & Sidik Jari / Kunci Layar):** Sembunyikan video sensitif dari daftar Lokal dan riwayat melalui menu `⋮` → **Sembunyikan ke Folder Privat**, lalu buka lewat ikon gembok di header Lokal dengan PIN atau biometrik perangkat.
+- **#2 — Browser Jaringan Lokal (SMB Windows Share / NAS / WebDAV / HTTP Folder):** Tambah server jaringan Wi-Fi lokal (mendukung `smb://` native via `jcifs-ng` + `SmbDataSource`, WebDAV `PROPFIND`, dan HTTP Autoindex) untuk streaming langsung dari PC/NAS/Router tanpa copy file ke HP.
+- **#3 — Sinkronisasi Audio Delay Real-Time (`±50ms` / `±100ms`):** Menambahkan `AudioDelayProcessor` berbasis PCM pada `Media3Engine` yang dapat diatur langsung di dialog **Audio & Sinkronisasi** untuk mengatasi delay suara Bluetooth/TWS.
+- **#4 — Kustomisasi Urutan & Item Quick-Bar:** Pilih dan urutkan sendiri 5 ikon favorit yang tampil pada Quick-Bar ringkas langsung melalui menu **Atur Quick-Bar**.
+
 ## [v0.5.0] — 2026-12-09
 
 - **HUD Volume & Kecerahan Langsung Hilang Saat Jari Dilepas:** Menyamakan perilaku overlay Volume dan Kecerahan dengan Seek & Percepatan `2.0x` — begitu jari diangkat, HUD langsung menghilang tanpa jeda menggantung.

@@ -53,7 +53,9 @@ import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -121,6 +123,8 @@ import com.pratamax.pxplayer.ui.components.SegmentedTabItem
 import com.pratamax.pxplayer.ui.components.pxPressClickable
 import com.pratamax.pxplayer.ui.screens.JellyfinLibraryScreen
 import com.pratamax.pxplayer.ui.screens.JellyfinPlayPayload
+import com.pratamax.pxplayer.ui.screens.NetworkBrowserScreen
+import com.pratamax.pxplayer.ui.screens.PrivateFolderScreen
 import com.pratamax.pxplayer.ui.screens.SettingsScreen
 import com.pratamax.pxplayer.ui.theme.PxColors
 import com.pratamax.pxplayer.ui.theme.PxPlayerTheme
@@ -143,7 +147,8 @@ data class PlayRequest(
     val playlistTitles: List<String> = emptyList(),
     val playlistKeys: List<String> = emptyList(),
     val playlistJellyfinIds: List<String> = emptyList(),
-    val playlistIndex: Int = 0
+    val playlistIndex: Int = 0,
+    val httpHeaders: Map<String, String> = emptyMap()
 )
 
 private const val TAB_LOCAL = 0
@@ -206,6 +211,8 @@ fun PxPlayerApp(
     var isGridView by remember { mutableStateOf(false) }
     var showSortDialog by remember { mutableStateOf(false) }
     var showStreamDialog by remember { mutableStateOf(false) }
+    var showPrivateFolder by remember { mutableStateOf(false) }
+    var showNetworkBrowser by remember { mutableStateOf(false) }
     var dismissedResumeKey by remember { mutableStateOf<String?>(null) }
     var selectedVideoForMenu by remember { mutableStateOf<LocalVideoItem?>(null) }
     var selectedVideoForProps by remember { mutableStateOf<LocalVideoItem?>(null) }
@@ -364,11 +371,74 @@ fun PxPlayerApp(
                         },
                         label = "px_player_tab_transition"
                     ) { currentTab ->
-                        when (currentTab) {
-                            TAB_LOCAL -> {
+                        when {
+                            showPrivateFolder -> {
+                                val privVideos = remember(localVideos, snapshot.privateVideoUris) {
+                                    val set = snapshot.privateVideoUris.toSet()
+                                    localVideos.filter { it.uri.toString() in set }
+                                }
+                                PrivateFolderScreen(
+                                    hasPinConfigured = snapshot.settings.privatePinHash.isNotBlank(),
+                                    privateVideos = privVideos,
+                                    onVerifyPin = { pin -> store.verifyPrivatePin(pin) },
+                                    onSaveNewPin = { pin ->
+                                        snapshot = store.setPrivatePin(pin)
+                                        showNotice("PIN Folder Privat tersimpan")
+                                    },
+                                    onPlayPrivateVideo = { video ->
+                                        onPlayMedia(
+                                            PlayRequest(
+                                                title = video.cleanTitle,
+                                                uri = video.uri,
+                                                mediaKey = video.mediaKey,
+                                                sourceType = "LOCAL",
+                                                startPosMs = 0L
+                                            )
+                                        )
+                                    },
+                                    onRestoreVideoToPublic = { video ->
+                                        snapshot = store.setVideoPrivate(video.uri.toString(), false)
+                                        showNotice("Video dikembalikan ke Pustaka Lokal")
+                                    },
+                                    onBack = { showPrivateFolder = false }
+                                )
+                            }
+
+                            showNetworkBrowser -> {
+                                NetworkBrowserScreen(
+                                    servers = snapshot.networkServers,
+                                    onAddServer = { srv ->
+                                        snapshot = store.upsertNetworkServer(srv)
+                                        showNotice("Server ${srv.name} ditambahkan")
+                                    },
+                                    onRemoveServer = { id ->
+                                        snapshot = store.removeNetworkServer(id)
+                                        showNotice("Server jaringan dihapus")
+                                    },
+                                    onPlayNetworkVideo = { title, uri, headers ->
+                                        onPlayMedia(
+                                            PlayRequest(
+                                                title = title,
+                                                uri = uri,
+                                                mediaKey = "net:${uri.toString().hashCode()}",
+                                                sourceType = "STREAM",
+                                                startPosMs = 0L,
+                                                httpHeaders = headers
+                                            )
+                                        )
+                                    },
+                                    onBack = { showNetworkBrowser = false }
+                                )
+                            }
+
+                            currentTab == TAB_LOCAL -> {
+                                val visibleLocalVideos = remember(localVideos, snapshot.privateVideoUris) {
+                                    val hidden = snapshot.privateVideoUris.toSet()
+                                    if (hidden.isEmpty()) localVideos else localVideos.filterNot { it.uri.toString() in hidden }
+                                }
                                 LocalLibraryPane(
                                     snapshot = snapshot,
-                                    localVideos = localVideos,
+                                    localVideos = visibleLocalVideos,
                                     isScanning = isScanning,
                                     localSegment = localSegment,
                                     onSelectSegment = { localSegment = it },
@@ -385,6 +455,8 @@ fun PxPlayerApp(
                                     onToggleGridView = { isGridView = !isGridView },
                                     onOpenSortDialog = { showSortDialog = true },
                                     onOpenStreamDialog = { showStreamDialog = true },
+                                    onOpenPrivateFolder = { showPrivateFolder = true },
+                                    onOpenNetworkBrowser = { showNetworkBrowser = true },
                                     onRefreshLocal = {
                                         scope.launch {
                                             isScanning = true
@@ -436,7 +508,7 @@ fun PxPlayerApp(
                                 )
                             }
 
-                            TAB_JELLYFIN -> {
+                            currentTab == TAB_JELLYFIN -> {
                                 JellyfinLibraryScreen(
                                     accounts = snapshot.jellyfinAccounts,
                                     activeAccount = snapshot.activeJellyfinAccount,
@@ -576,6 +648,8 @@ fun PxPlayerApp(
                                 badgeDot = activeTab == TAB_LOCAL && localVideos.isNotEmpty(),
                                 modifier = Modifier.weight(1f)
                             ) {
+                                showPrivateFolder = false
+                                showNetworkBrowser = false
                                 if (activeTab == TAB_LOCAL) {
                                     openedFolderName = null
                                 } else {
@@ -590,6 +664,8 @@ fun PxPlayerApp(
                                 badgeDot = snapshot.activeJellyfinAccount != null,
                                 modifier = Modifier.weight(1f)
                             ) {
+                                showPrivateFolder = false
+                                showNetworkBrowser = false
                                 activeTab = TAB_JELLYFIN
                             }
 
@@ -599,6 +675,8 @@ fun PxPlayerApp(
                                 selected = activeTab == TAB_SETTINGS,
                                 modifier = Modifier.weight(1f)
                             ) {
+                                showPrivateFolder = false
+                                showNetworkBrowser = false
                                 activeTab = TAB_SETTINGS
                             }
                         }
@@ -768,6 +846,12 @@ fun PxPlayerApp(
                                 QuickActionRow("Putar Audio di Latar Belakang") {
                                     selectedVideoForMenu = null
                                     launchWithOptions(bgOnly = true)
+                                }
+                                HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = PxColors.Divider)
+                                QuickActionRow("Sembunyikan ke Folder Privat") {
+                                    selectedVideoForMenu = null
+                                    snapshot = store.setVideoPrivate(video.uri.toString(), true)
+                                    showNotice("Video disembunyikan ke Folder Privat")
                                 }
                                 HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = PxColors.Divider)
                                 QuickActionRow("Ganti Nama Berkas (Rename)") {
@@ -1179,6 +1263,8 @@ private fun LocalLibraryPane(
     onToggleGridView: () -> Unit,
     onOpenSortDialog: () -> Unit,
     onOpenStreamDialog: () -> Unit,
+    onOpenPrivateFolder: () -> Unit,
+    onOpenNetworkBrowser: () -> Unit,
     onRefreshLocal: () -> Unit,
     onRequestPermission: () -> Unit,
     dismissedResumeKey: String?,
@@ -1222,9 +1308,11 @@ private fun LocalLibraryPane(
         openedFolderName?.let { target -> folders.firstOrNull { it.name == target } }
     }
 
-    val latestLocalHistory = remember(snapshot.history, dismissedResumeKey) {
+    val latestLocalHistory = remember(snapshot.history, dismissedResumeKey, snapshot.privateVideoUris) {
+        val hiddenSet = snapshot.privateVideoUris.toSet()
         snapshot.history.firstOrNull {
             it.sourceType != "JELLYFIN" &&
+                it.uri !in hiddenSet &&
                 it.mediaKey != dismissedResumeKey &&
                 it.positionMs > 3_000L &&
                 (it.durationMs <= 0L || it.positionMs < (it.durationMs * 95 / 100))
@@ -1313,6 +1401,16 @@ private fun LocalLibraryPane(
                         onClick = onToggleSearchBar
                     )
                     if (activeFolder == null) {
+                        CircleIconAction(
+                            icon = Icons.Rounded.Lan,
+                            tint = PxColors.TextPrimary,
+                            onClick = onOpenNetworkBrowser
+                        )
+                        CircleIconAction(
+                            icon = Icons.Rounded.Lock,
+                            tint = if (snapshot.privateVideoUris.isNotEmpty()) PxColors.DirectPlayGreen else PxColors.TextPrimary,
+                            onClick = onOpenPrivateFolder
+                        )
                         CircleIconAction(
                             icon = Icons.Rounded.Link,
                             tint = PxColors.TextPrimary,
