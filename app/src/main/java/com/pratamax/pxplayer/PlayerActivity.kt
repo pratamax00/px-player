@@ -204,6 +204,10 @@ class PlayerActivity : ComponentActivity() {
         val playlistJfIds = intent.getStringArrayListExtra(EXTRA_PLAYLIST_JELLYFIN_IDS)?.toList().orEmpty()
         val startIndex = intent.getIntExtra(EXTRA_PLAYLIST_INDEX, 0)
 
+        val initialHeaders = if (sourceType == "JELLYFIN") {
+            activeJellyfinAccount?.let { JellyfinApiClient.buildPlaybackHeaders(it) }.orEmpty()
+        } else emptyMap()
+
         engine.load(
             PlayableMedia(
                 mediaKey = initialKey,
@@ -211,7 +215,8 @@ class PlayerActivity : ComponentActivity() {
                 uri = initialUri,
                 sourceType = sourceType,
                 startPositionMs = startPos,
-                playbackBadge = initialBadge
+                playbackBadge = initialBadge,
+                httpHeaders = initialHeaders
             ),
             initialDecoder
         )
@@ -269,7 +274,8 @@ class PlayerActivity : ComponentActivity() {
                                         uri = Uri.parse(resolved.streamUrl),
                                         sourceType = "JELLYFIN",
                                         startPositionMs = resumePos,
-                                        playbackBadge = resolved.badgeLabel
+                                        playbackBadge = resolved.badgeLabel,
+                                        httpHeaders = JellyfinApiClient.buildPlaybackHeaders(jfAcc)
                                     ),
                                     engine.state.value.decoderMode
                                 )
@@ -329,7 +335,8 @@ class PlayerActivity : ComponentActivity() {
                                     curMedia.copy(
                                         uri = Uri.parse(resolved.streamUrl),
                                         startPositionMs = curPos,
-                                        playbackBadge = resolved.badgeLabel
+                                        playbackBadge = resolved.badgeLabel,
+                                        httpHeaders = JellyfinApiClient.buildPlaybackHeaders(jfAcc)
                                     ),
                                     engine.state.value.decoderMode
                                 )

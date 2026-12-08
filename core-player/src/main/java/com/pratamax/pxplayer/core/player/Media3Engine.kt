@@ -12,8 +12,11 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.pratamax.pxplayer.core.storage.AspectRatioMode
 import com.pratamax.pxplayer.core.storage.DecoderMode
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,7 +35,7 @@ class Media3Engine(private val context: Context) : PxPlaybackEngine {
 
     private var loudnessEnhancer: LoudnessEnhancer? = null
 
-    private fun buildExoPlayer(decoderMode: DecoderMode): ExoPlayer {
+    private fun buildExoPlayer(decoderMode: DecoderMode, httpHeaders: Map<String, String>): ExoPlayer {
         val extMode = when (decoderMode) {
             DecoderMode.HW -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
             DecoderMode.HW_PLUS -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
@@ -42,7 +45,21 @@ class Media3Engine(private val context: Context) : PxPlaybackEngine {
             setExtensionRendererMode(extMode)
             setEnableDecoderFallback(true)
         }
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(20_000)
+            .setUserAgent("PX-Player/0.3.1 (Android)")
+            .apply {
+                if (httpHeaders.isNotEmpty()) {
+                    setDefaultRequestProperties(httpHeaders)
+                }
+            }
+        val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
+        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+
         return ExoPlayer.Builder(context, renderersFactory)
+            .setMediaSourceFactory(mediaSourceFactory)
             .build()
             .apply {
                 addListener(playerListener)
@@ -119,7 +136,7 @@ class Media3Engine(private val context: Context) : PxPlaybackEngine {
 
     override fun load(media: PlayableMedia, decoderMode: DecoderMode) {
         release()
-        val player = buildExoPlayer(decoderMode)
+        val player = buildExoPlayer(decoderMode, media.httpHeaders)
         exoPlayer = player
         _state.update {
             it.copy(

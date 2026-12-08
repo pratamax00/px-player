@@ -1,6 +1,7 @@
 package com.pratamax.pxplayer.ui.screens
 
 import android.graphics.Bitmap
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -79,6 +80,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -86,6 +88,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.pratamax.pxplayer.core.jellyfin.DiscoveredJellyfinServer
 import com.pratamax.pxplayer.core.jellyfin.JellyfinApiClient
 import com.pratamax.pxplayer.core.jellyfin.JellyfinImageCache
 import com.pratamax.pxplayer.core.jellyfin.JellyfinLibraryView
@@ -121,6 +124,7 @@ fun JellyfinLibraryScreen(
     onUpdateDefaultStreamMode: (JellyfinStreamMode, Int) -> Unit,
     onLaunchPlayback: (JellyfinPlayPayload) -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var showAddServerForm by remember { mutableStateOf(false) }
@@ -239,6 +243,7 @@ fun JellyfinLibraryScreen(
                         )
                     }.onFailure { err ->
                         libraryError = err.message
+                        Toast.makeText(context, err.message ?: "Gagal membuka stream Jellyfin", Toast.LENGTH_LONG).show()
                     }
                     isResolvingStream = false
                 }
@@ -284,6 +289,7 @@ fun JellyfinLibraryScreen(
                         )
                     }.onFailure { err ->
                         libraryError = err.message
+                        Toast.makeText(context, err.message ?: "Gagal membuka stream Jellyfin", Toast.LENGTH_LONG).show()
                     }
                     isResolvingStream = false
                 }
@@ -600,7 +606,16 @@ private fun JellyfinLoginView(
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var isConnecting by remember { mutableStateOf(false) }
+    var isScanningLan by remember { mutableStateOf(false) }
+    var discoveredServers by remember { mutableStateOf<List<DiscoveredJellyfinServer>>(emptyList()) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    // Auto-pindai server Jellyfin di Wi-Fi/LAN saat form dibuka (sama seperti Findroid)
+    LaunchedEffect(Unit) {
+        isScanningLan = true
+        discoveredServers = JellyfinApiClient.discoverLocalServers()
+        isScanningLan = false
+    }
 
     Column(
         modifier = Modifier
@@ -640,7 +655,7 @@ private fun JellyfinLoginView(
                 OutlinedTextField(
                     value = serverUrl,
                     onValueChange = { serverUrl = it },
-                    placeholder = { Text("http://192.168.1.10:8096", color = PxColors.TextMuted) },
+                    placeholder = { Text("192.168.1.10:8096 atau jellyfin.domain.com", color = PxColors.TextMuted, fontSize = 12.5.sp) },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth(),
@@ -653,6 +668,68 @@ private fun JellyfinLoginView(
                         unfocusedTextColor = PxColors.TextPrimary
                     )
                 )
+
+                // Hasil Auto-Discovery Server LAN/Wi-Fi ala Findroid
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = when {
+                            isScanningLan -> "Memindai server Jellyfin di Wi-Fi/LAN..."
+                            discoveredServers.isNotEmpty() -> "Server ditemukan di jaringan lokal:"
+                            else -> "Tidak ada server LAN terdeteksi otomatis"
+                        },
+                        fontSize = 11.sp,
+                        color = if (discoveredServers.isNotEmpty()) PxColors.DirectPlayGreen else PxColors.TextMuted
+                    )
+                    Text(
+                        text = if (isScanningLan) "..." else "Pindai Ulang",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = PxColors.Primary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(enabled = !isScanningLan) {
+                                scope.launch {
+                                    isScanningLan = true
+                                    discoveredServers = JellyfinApiClient.discoverLocalServers()
+                                    isScanningLan = false
+                                }
+                            }
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+                if (discoveredServers.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        discoveredServers.forEach { srv ->
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { serverUrl = srv.address },
+                                color = PxColors.Background,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, if (serverUrl == srv.address) PxColors.DirectPlayGreen else PxColors.Border)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(srv.name, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = PxColors.TextPrimary)
+                                        Text(srv.address, fontSize = 11.sp, color = PxColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Text("Pilih", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PxColors.DirectPlayGreen)
+                                }
+                            }
+                        }
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(12.dp))
 

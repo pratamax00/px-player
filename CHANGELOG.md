@@ -2,6 +2,12 @@
 
 Semua perubahan penting pada proyek ini dicatat dalam berkas ini.
 
+## [v0.3.1] — 2026-12-08
+
+- **Perbaikan Koneksi & Pemutaran Server Jellyfin (Setara Findroid):** Menambahkan auto-probe URL cerdas (`https://`, `:8096`, `:8920`, pembersihan `/web/index.html` & fragment `#`), penanganan manual redirect lintas protokol `HTTP ↔ HTTPS` tanpa menghilangkan body `POST`, header standar `Authorization: MediaBrowser ...` + `X-Emby-Token` + `User-Agent` ramah reverse proxy (Cloudflare/Nginx/Caddy), serta dukungan header & cross-protocol redirect langsung di `Media3Engine`.
+- **Auto-Discovery Server Jellyfin di Wi-Fi/LAN (UDP 7359):** Form login Jellyfin kini otomatis memindai server Jellyfin di jaringan lokal dan menampilkannya sebagai daftar siap ketuk (sama seperti Findroid).
+- **Dukungan Sertifikat CA Lokal (`network_security_config.xml`) & Pesan Error Jelas:** Menambahkan kepercayaan sertifikat `user` CA untuk homelab/reverse-proxy lokal serta menampilkan notifikasi pesan error jika resolusi stream gagal.
+
 ## [v0.3.0] — 2026-12-07
 
 - **Pemilih Sumber Pustaka Awal & Navigasi 3 Tab Simetris (`Lokal | Jellyfin | Setelan`):** Saat pertama kali dibuka (atau ketika mode *Tanya Awal* dipilih di Setelan), pengguna dapat langsung memilih antara **Penyimpanan Lokal** atau **Server Jellyfin**. Masing-masing sumber memiliki halaman dan daftar pustakanya sendiri yang terpisah rapi tanpa dicampur.

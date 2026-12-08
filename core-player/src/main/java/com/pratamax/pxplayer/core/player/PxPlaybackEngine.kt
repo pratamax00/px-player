@@ -13,7 +13,8 @@ data class PlayableMedia(
     val uri: Uri,
     val sourceType: String = "LOCAL",
     val startPositionMs: Long = 0L,
-    val playbackBadge: String = "LOCAL"
+    val playbackBadge: String = "LOCAL",
+    val httpHeaders: Map<String, String> = emptyMap()
 )
 
 data class MediaTrackInfo(

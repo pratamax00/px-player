@@ -10,10 +10,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.URLEncoder
 import java.util.UUID
+
+data class DiscoveredJellyfinServer(
+    val id: String,
+    val name: String,
+    val address: String
+)
 
 data class JellyfinLibraryView(
     val id: String,
@@ -105,13 +115,29 @@ object JellyfinImageCache {
         cache.get(url)?.let { return it }
         return withContext(Dispatchers.IO) {
             runCatching {
-                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 8_000
-                    readTimeout = 10_000
-                    instanceFollowRedirects = true
+                var currentUrl = url
+                var bmp: Bitmap? = null
+                for (hop in 0 until 5) {
+                    val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 8_000
+                        readTimeout = 10_000
+                        instanceFollowRedirects = false
+                        setRequestProperty("User-Agent", JellyfinApiClient.USER_AGENT)
+                    }
+                    val code = conn.responseCode
+                    if (code in listOf(301, 302, 303, 307, 308)) {
+                        val loc = conn.getHeaderField("Location")
+                        conn.disconnect()
+                        if (loc.isNullOrBlank()) break
+                        currentUrl = URL(URL(currentUrl), loc).toString()
+                        continue
+                    }
+                    if (code in 200..299) {
+                        bmp = conn.inputStream.use { BitmapFactory.decodeStream(it) }
+                    }
+                    conn.disconnect()
+                    break
                 }
-                val bmp = conn.inputStream.use { BitmapFactory.decodeStream(it) }
-                conn.disconnect()
                 if (bmp != null) cache.put(url, bmp)
                 bmp
             }.getOrNull()
@@ -120,6 +146,8 @@ object JellyfinImageCache {
 }
 
 object JellyfinApiClient {
+
+    const val USER_AGENT = "PX-Player/0.3.1 (Android)"
 
     data class BitratePreset(val label: String, val mbps: Int, val maxWidth: Int, val maxHeight: Int)
 
@@ -130,35 +158,173 @@ object JellyfinApiClient {
         BitratePreset("480p • 2 Mbps (Seluler)", 2, 854, 480)
     )
 
-    fun normalizeBaseUrl(input: String): String {
-        var clean = input.trim().trimEnd('/')
-        if (clean.isNotBlank() && !clean.startsWith("http://", true) && !clean.startsWith("https://", true)) {
-            clean = "http://$clean"
-        }
-        return clean
+    fun buildPlaybackHeaders(account: JellyfinServerAccount): Map<String, String> = mapOf(
+        "User-Agent" to USER_AGENT,
+        "Authorization" to buildAuthHeader(account.deviceId, account.accessToken),
+        "X-Emby-Authorization" to buildAuthHeader(account.deviceId, account.accessToken),
+        "X-Emby-Token" to account.accessToken
+    )
+
+    /**
+     * Membersihkan input URL dari fragment (#), query (?), /web/index.html, atau /web.
+     */
+    fun cleanRawServerInput(input: String): String {
+        var clean = input.trim()
+        clean = clean.substringBefore("#").substringBefore("?").trim()
+        clean = clean.replace(Regex("/web/index\\.html$", RegexOption.IGNORE_CASE), "")
+        clean = clean.replace(Regex("/web/?$", RegexOption.IGNORE_CASE), "")
+        return clean.trimEnd('/')
     }
+
+    /**
+     * Membuat daftar kandidat URL ala Findroid/jellyfin-sdk-kotlin sehingga input seperti
+     * "jellyfin.domain.com", "192.168.1.10", "http://192.168.1.10:8096/web/" semuanya terhubung otomatis.
+     */
+    fun buildCandidateUrls(rawInput: String): List<String> {
+        val clean = cleanRawServerInput(rawInput)
+        if (clean.isBlank()) return emptyList()
+
+        val candidates = linkedSetOf<String>()
+        val hasScheme = clean.startsWith("http://", true) || clean.startsWith("https://", true)
+
+        if (hasScheme) {
+            candidates.add(clean)
+            val parsed = runCatching { URL(clean) }.getOrNull()
+            if (parsed != null) {
+                val hostPort = if (parsed.port > 0) "${parsed.host}:${parsed.port}" else parsed.host
+                val path = parsed.path.trimEnd('/')
+                if (clean.startsWith("http://", true)) {
+                    candidates.add("https://$hostPort$path")
+                    if (parsed.port == -1) {
+                        candidates.add("http://${parsed.host}:8096$path")
+                    }
+                } else {
+                    if (parsed.port == -1) {
+                        candidates.add("https://${parsed.host}:8920$path")
+                        candidates.add("http://${parsed.host}:8096$path")
+                    }
+                }
+            }
+        } else {
+            val hostPart = clean.substringBefore("/")
+            val pathPart = if (clean.contains("/")) "/" + clean.substringAfter("/").trimEnd('/') else ""
+            val hasExplicitPort = hostPart.contains(":") && !hostPart.endsWith("]")
+            val hostOnly = hostPart.substringBefore(":")
+            val isIpOrLocal = hostOnly.equals("localhost", true) ||
+                hostOnly.matches(Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")) ||
+                hostOnly.endsWith(".local", true) ||
+                hostOnly.endsWith(".lan", true)
+
+            if (hasExplicitPort) {
+                val port = hostPart.substringAfter(":").toIntOrNull() ?: 8096
+                if (port == 443 || port == 8920) {
+                    candidates.add("https://$hostPart$pathPart")
+                    candidates.add("http://$hostPart$pathPart")
+                } else {
+                    candidates.add("http://$hostPart$pathPart")
+                    candidates.add("https://$hostPart$pathPart")
+                }
+            } else if (isIpOrLocal) {
+                candidates.add("http://$hostPart:8096$pathPart")
+                candidates.add("https://$hostPart:8920$pathPart")
+                candidates.add("https://$hostPart$pathPart")
+                candidates.add("http://$hostPart$pathPart")
+            } else {
+                // Domain publik / reverse proxy (Cloudflare, Nginx, Caddy, Tailscale)
+                candidates.add("https://$hostPart$pathPart")
+                candidates.add("http://$hostPart:8096$pathPart")
+                candidates.add("https://$hostPart:8920$pathPart")
+                candidates.add("http://$hostPart$pathPart")
+            }
+        }
+
+        return candidates.toList()
+    }
+
+    /**
+     * Memindai server Jellyfin di jaringan lokal Wi-Fi/LAN melalui UDP port 7359 (sama seperti Findroid).
+     */
+    suspend fun discoverLocalServers(timeoutMs: Int = 2_000): List<DiscoveredJellyfinServer> =
+        withContext(Dispatchers.IO) {
+            val found = linkedMapOf<String, DiscoveredJellyfinServer>()
+            runCatching {
+                DatagramSocket().use { socket ->
+                    socket.broadcast = true
+                    socket.soTimeout = 500
+                    val msg = "who is JellyfinServer?".toByteArray(Charsets.UTF_8)
+                    val packet = DatagramPacket(msg, msg.size, InetAddress.getByName("255.255.255.255"), 7359)
+                    socket.send(packet)
+
+                    val deadline = System.currentTimeMillis() + timeoutMs
+                    val buf = ByteArray(2048)
+                    while (System.currentTimeMillis() < deadline) {
+                        val resp = DatagramPacket(buf, buf.size)
+                        try {
+                            socket.receive(resp)
+                            val raw = String(resp.data, 0, resp.length, Charsets.UTF_8)
+                            val json = JSONObject(raw)
+                            val addr = cleanRawServerInput(json.optString("Address"))
+                            val id = json.optString("Id").ifBlank { addr }
+                            val name = json.optString("Name").ifBlank { addr.substringAfter("://") }
+                            if (addr.isNotBlank()) {
+                                found[id] = DiscoveredJellyfinServer(id = id, name = name, address = addr)
+                            }
+                        } catch (_: SocketTimeoutException) {
+                            // lanjutkan hingga deadline
+                        } catch (_: Exception) {
+                            // abaikan paket non-JSON
+                        }
+                    }
+                }
+            }
+            found.values.toList()
+        }
 
     private fun buildAuthHeader(deviceId: String, token: String? = null): String {
         val model = Build.MODEL.replace("\"", "").take(32).ifBlank { "Android" }
-        val base = "MediaBrowser Client=\"PX-Player\", Device=\"$model\", DeviceId=\"$deviceId\", Version=\"0.3.0\""
+        val base = "MediaBrowser Client=\"PX-Player\", Device=\"$model\", DeviceId=\"$deviceId\", Version=\"0.3.1\""
         return if (!token.isNullOrBlank()) "$base, Token=\"$token\"" else base
     }
 
     fun primaryImageUrl(account: JellyfinServerAccount, item: JellyfinMediaItem, maxWidth: Int = 420): String {
         val targetId = if (!item.hasPrimaryImage && item.seriesId.isNotBlank()) item.seriesId else item.id
-        return "${account.baseUrl}/Items/$targetId/Images/Primary?maxWidth=$maxWidth&quality=85"
+        return "${account.baseUrl}/Items/$targetId/Images/Primary?maxWidth=$maxWidth&quality=85&api_key=${enc(account.accessToken)}"
     }
 
     fun backdropImageUrl(account: JellyfinServerAccount, item: JellyfinMediaItem, maxWidth: Int = 780): String {
+        val keyParam = "&api_key=${enc(account.accessToken)}"
         return if (item.hasBackdropImage) {
-            "${account.baseUrl}/Items/${item.id}/Images/Backdrop/0?maxWidth=$maxWidth&quality=82"
+            "${account.baseUrl}/Items/${item.id}/Images/Backdrop/0?maxWidth=$maxWidth&quality=82$keyParam"
         } else if (item.type == "Episode" && item.hasPrimaryImage) {
-            "${account.baseUrl}/Items/${item.id}/Images/Primary?maxWidth=$maxWidth&quality=85"
+            "${account.baseUrl}/Items/${item.id}/Images/Primary?maxWidth=$maxWidth&quality=85$keyParam"
         } else if (item.seriesId.isNotBlank()) {
-            "${account.baseUrl}/Items/${item.seriesId}/Images/Backdrop/0?maxWidth=$maxWidth&quality=82"
+            "${account.baseUrl}/Items/${item.seriesId}/Images/Backdrop/0?maxWidth=$maxWidth&quality=82$keyParam"
         } else {
             primaryImageUrl(account, item, maxWidth)
         }
+    }
+
+    private data class ProbedServer(val resolvedBaseUrl: String, val serverName: String)
+
+    private fun probeServerCandidate(candidateBase: String, deviceId: String): ProbedServer? {
+        return runCatching {
+            val res = requestRawWithFinalUrl(
+                url = "$candidateBase/System/Info/Public",
+                method = "GET",
+                deviceId = deviceId,
+                token = null,
+                body = null,
+                connectTimeoutMs = 6_000,
+                readTimeoutMs = 6_000
+            )
+            val json = JSONObject(res.body)
+            val name = json.optString("ServerName").ifBlank { candidateBase.substringAfter("://") }
+            val finalBase = res.finalUrl
+                .replace(Regex("/System/Info/Public.*$", RegexOption.IGNORE_CASE), "")
+                .trimEnd('/')
+                .ifBlank { candidateBase }
+            ProbedServer(resolvedBaseUrl = finalBase, serverName = name)
+        }.getOrNull()
     }
 
     suspend fun login(
@@ -168,40 +334,50 @@ object JellyfinApiClient {
         deviceId: String
     ): Result<JellyfinServerAccount> = withContext(Dispatchers.IO) {
         runCatching {
-            val baseUrl = normalizeBaseUrl(rawServerUrl)
-            require(baseUrl.isNotBlank()) { "Alamat server Jellyfin tidak boleh kosong." }
+            val candidates = buildCandidateUrls(rawServerUrl)
+            require(candidates.isNotEmpty()) { "Alamat server Jellyfin tidak boleh kosong." }
             require(username.isNotBlank()) { "Nama pengguna tidak boleh kosong." }
 
-            // Ambil nama server publik jika tersedia
-            val serverName = runCatching {
-                val infoJson = requestJson("$baseUrl/System/Info/Public", "GET", deviceId, null, null)
-                infoJson.optString("ServerName").ifBlank { baseUrl.substringAfter("://") }
-            }.getOrDefault(baseUrl.substringAfter("://"))
+            // 1. Auto-probe kandidat URL (https, :8096, :8920, redirect http->https) persis Findroid
+            var probed: ProbedServer? = null
+            for (cand in candidates) {
+                probed = probeServerCandidate(cand, deviceId)
+                if (probed != null) break
+            }
+
+            val targetBaseUrl = probed?.resolvedBaseUrl ?: candidates.first()
+            val serverName = probed?.serverName ?: targetBaseUrl.substringAfter("://")
 
             val payload = JSONObject().apply {
                 put("Username", username.trim())
                 put("Pw", password)
             }
-            val authJson = requestJson(
-                url = "$baseUrl/Users/AuthenticateByName",
+            val authRes = requestRawWithFinalUrl(
+                url = "$targetBaseUrl/Users/AuthenticateByName",
                 method = "POST",
                 deviceId = deviceId,
                 token = null,
                 body = payload.toString()
             )
+            val authJson = if (authRes.body.isBlank()) JSONObject() else JSONObject(authRes.body)
             val token = authJson.optString("AccessToken")
             val userObj = authJson.optJSONObject("User")
             val userId = userObj?.optString("Id").orEmpty()
             val actualUser = userObj?.optString("Name")?.ifBlank { username.trim() } ?: username.trim()
 
             if (token.isBlank() || userId.isBlank()) {
-                error("Autentikasi gagal: token tidak diterima dari server.")
+                error("Autentikasi gagal: token tidak diterima dari server ($targetBaseUrl).")
             }
+
+            val finalBaseUrl = authRes.finalUrl
+                .replace(Regex("/Users/AuthenticateByName.*$", RegexOption.IGNORE_CASE), "")
+                .trimEnd('/')
+                .ifBlank { targetBaseUrl }
 
             JellyfinServerAccount(
                 id = UUID.randomUUID().toString(),
                 serverName = serverName,
-                baseUrl = baseUrl,
+                baseUrl = finalBaseUrl,
                 userId = userId,
                 username = actualUser,
                 accessToken = token,
@@ -225,7 +401,6 @@ object JellyfinApiClient {
                 for (i in 0 until items.length()) {
                     val o = items.optJSONObject(i) ?: continue
                     val colType = o.optString("CollectionType", "").lowercase()
-                    // Filter library yang relevan untuk video (skip music/books/photos murni)
                     if (colType in listOf("music", "books", "photos", "playlists")) continue
                     views.add(
                         JellyfinLibraryView(
@@ -274,7 +449,7 @@ object JellyfinApiClient {
                 collectionType == "movies" -> "Movie"
                 collectionType == "tvshows" -> "Series"
                 parentId != null -> "Movie,Series,Video"
-                else -> "Movie,Series"
+                else -> "Movie,Series,Video"
             }
             params.add("IncludeItemTypes=$includeTypes")
             if (!parentId.isNullOrBlank()) {
@@ -459,7 +634,6 @@ object JellyfinApiClient {
                     badgeLabel = "TRANSCODE ${maxBitrateMbps}M"
                 )
             } else {
-                // Fallback eksplisit ke endpoint HLS master.m3u8 Jellyfin
                 val hlsUrl = buildString {
                     append("${account.baseUrl}/Videos/$itemId/master.m3u8?")
                     append("MediaSourceId=${enc(msId)}")
@@ -508,7 +682,7 @@ object JellyfinApiClient {
                 put("PositionTicks", ticks)
                 put("IsPaused", isPaused)
             }
-            requestRaw(
+            requestRawWithFinalUrl(
                 url = "${account.baseUrl}$endpoint",
                 method = "POST",
                 deviceId = account.deviceId,
@@ -613,6 +787,8 @@ object JellyfinApiClient {
         )
     }
 
+    private data class HttpResponseWithUrl(val body: String, val finalUrl: String)
+
     private fun requestJson(
         url: String,
         method: String,
@@ -620,45 +796,76 @@ object JellyfinApiClient {
         token: String?,
         body: String?
     ): JSONObject {
-        val text = requestRaw(url, method, deviceId, token, body)
+        val text = requestRawWithFinalUrl(url, method, deviceId, token, body).body
         return if (text.isBlank()) JSONObject() else JSONObject(text)
     }
 
-    private fun requestRaw(
+    /**
+     * Eksekusi HTTP dengan manual cross-protocol redirect (HTTP <-> HTTPS), header standar Jellyfin 10.9+
+     * (Authorization + X-Emby-Authorization + X-Emby-Token), dan User-Agent aman untuk Cloudflare/Nginx.
+     */
+    private fun requestRawWithFinalUrl(
         url: String,
         method: String,
         deviceId: String,
         token: String?,
-        body: String?
-    ): String {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = method
-            connectTimeout = 10_000
-            readTimeout = 15_000
-            instanceFollowRedirects = true
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("X-Emby-Authorization", buildAuthHeader(deviceId, token))
-            if (body != null) {
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+        body: String?,
+        connectTimeoutMs: Int = 10_000,
+        readTimeoutMs: Int = 15_000
+    ): HttpResponseWithUrl {
+        var currentUrl = url
+        var currentMethod = method
+        val authVal = buildAuthHeader(deviceId, token)
+
+        for (hop in 0 until 6) {
+            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = currentMethod
+                connectTimeout = connectTimeoutMs
+                readTimeout = readTimeoutMs
+                instanceFollowRedirects = false
+                setRequestProperty("User-Agent", USER_AGENT)
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Authorization", authVal)
+                setRequestProperty("X-Emby-Authorization", authVal)
+                if (!token.isNullOrBlank()) {
+                    setRequestProperty("X-Emby-Token", token)
+                }
+                if (body != null && currentMethod != "GET") {
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                }
             }
-        }
-        if (body != null) {
-            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-        }
-        val code = conn.responseCode
-        if (code == 401) {
+
+            if (body != null && currentMethod != "GET") {
+                conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            }
+
+            val code = conn.responseCode
+            if (code in listOf(301, 302, 303, 307, 308)) {
+                val loc = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (loc.isNullOrBlank()) {
+                    error("Server mengalihkan (HTTP $code) tanpa alamat tujuan.")
+                }
+                currentUrl = URL(URL(currentUrl), loc).toString()
+                if (code == 303) currentMethod = "GET"
+                continue
+            }
+
+            if (code == 401) {
+                conn.disconnect()
+                error("Nama pengguna atau kata sandi Jellyfin salah (HTTP 401).")
+            }
+            if (code !in 200..299) {
+                val errBody = runCatching { conn.errorStream?.bufferedReader()?.use { it.readText() } }.getOrNull().orEmpty()
+                conn.disconnect()
+                error("Server Jellyfin mengembalikan HTTP $code ${errBody.take(120)}".trim())
+            }
+            val resp = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             conn.disconnect()
-            error("Nama pengguna atau kata sandi Jellyfin salah (HTTP 401).")
+            return HttpResponseWithUrl(body = resp, finalUrl = currentUrl)
         }
-        if (code !in 200..299) {
-            val errBody = runCatching { conn.errorStream?.bufferedReader()?.use { it.readText() } }.getOrNull().orEmpty()
-            conn.disconnect()
-            error("Server Jellyfin mengembalikan HTTP $code ${errBody.take(120)}".trim())
-        }
-        val resp = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-        conn.disconnect()
-        return resp
+        error("Terlalu banyak pengalihan (redirect) dari server Jellyfin.")
     }
 
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
