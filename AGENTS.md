@@ -1,6 +1,6 @@
 # AGENTS.md — Panduan Agent untuk PX-Player
 
-File ini berisi aturan wajib bagi AI agent maupun kontributor yang bekerja di repo `pratamax00/px-player`.
+File ini berisi aturan wajib bagi AI agent maupun kontributor yang bekerja di repo `pratamax00/px-player`. Standar lintas produk PX Suite berada di `D:\Data Adit\project\px-standards\`.
 
 ## 1. Lingkungan & Batas
 
@@ -27,7 +27,7 @@ File ini berisi aturan wajib bagi AI agent maupun kontributor yang bekerja di re
 3. **Tema AMOLED `#000000` sebagai default**: pertahankan palet dasar keluarga PX (latar `#000000`, permukaan `#141414`, border `#262626`, CTA `#FFFFFF`, hijau `#22C55E` untuk status Direct Play / aktif, amber `#F59E0B` untuk status Transcode). Opsi tema/aksen kustom bersifat opsional di Setelan.
 4. **Kebijakan Jellyfin eksplisit**: jangan memaksa server melakukan transcode ketika pengguna memilih mode `Direct Play Only`. Jika media gagal diputar di Media3 pada mode `Direct Play Only`, tawarkan/alihkan ke `libmpv` — bukan diam-diam menurunkan ke transcode tanpa izin pengguna.
 5. **Pustaka Terpisah (`Lokal` vs `Jellyfin`)**: pada pembukaan awal (atau lewat tab bawah simetris `Lokal | Jellyfin | Setelan`), pengguna bebas memilih sumber pustaka yang masing-masing memiliki daftar koleksinya sendiri.
-6. **Sinkronisasi wajib UI ↔ FigCraft ↔ Master Assets**: setiap perubahan desain UI atau logo di kode Compose **wajib** memakai standar logo 1:1 keluarga PX (`92dp × 92dp` Splash, `42dp × 42dp` Header, adaptive icon `108dp` dengan `PX` scale `0.86` `translateY="-7"` + wordmark monoline `y: 68..75`), disinkronkan ke `design/px-player.figcraft` + `design/preview.png`, serta disalin ke folder master aset **`D:\Data Adit\project\px-master-assets\px-player\`**.
+6. **Sinkronisasi wajib UI ↔ FigCraft ↔ PX Standards**: setiap perubahan desain UI atau logo di kode Compose **wajib** mengikuti standar logo 1:1 keluarga PX di `D:\Data Adit\project\px-standards\BRAND-GUIDELINES.md` (`92dp × 92dp` Splash, `42dp × 42dp` Header, adaptive icon `108dp` dengan `PX` scale `0.86` `translateY="-7"` + wordmark monoline `y: 68..75` `#D4D4D8`), serta disinkronkan ke `design/px-player.figcraft` + `design/preview.png`.
 7. **Kunci refresh rate & frame-rate matching**: antarmuka berjalan mulus di refresh rate tertinggi (120Hz/144Hz) secara senyap tanpa badge teks `120Hz`; saat pemutaran video dengan fitur *Auto Frame-Rate Matching* aktif, layar boleh menyesuaikan ke fps konten (24/25/30/60Hz) dan wajib kembali ke refresh rate tertinggi saat keluar dari player.
 
 ## 4. Peta Struktur Proyek (Target)
