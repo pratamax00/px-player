@@ -26,13 +26,17 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -107,6 +111,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -565,6 +570,7 @@ class PlayerActivity : ComponentActivity() {
 private enum class ActiveGestureHud { NONE, BRIGHTNESS, VOLUME }
 private enum class GestureAxis { UNDETERMINED, HORIZONTAL, VERTICAL_LEFT, VERTICAL_RIGHT, PINCH_ZOOM, PAN_ZOOMED }
 
+@kotlin.OptIn(ExperimentalFoundationApi::class)
 @OptIn(UnstableApi::class)
 @Composable
 private fun MxPlayerWindow(
@@ -598,7 +604,7 @@ private fun MxPlayerWindow(
     val uiState by engine.state.collectAsState()
     var showOsd by remember { mutableStateOf(true) }
     var isLocked by remember { mutableStateOf(false) }
-    var quickToolsExpanded by remember { mutableStateOf(true) }
+    var quickToolsExpanded by remember { mutableStateOf(false) }
     var showRemainingTime by remember { mutableStateOf(false) }
 
     var bgPlay by remember { mutableStateOf(initialBgPlay) }
@@ -674,6 +680,8 @@ private fun MxPlayerWindow(
     var showJellyfinStreamDialog by remember { mutableStateOf(false) }
     var showAudioDialog by remember { mutableStateOf(false) }
     var showSubtitleDialog by remember { mutableStateOf(false) }
+    var showZoomDialog by remember { mutableStateOf(false) }
+    var showSpeedDialog by remember { mutableStateOf(false) }
     var showMoreMenuDialog by remember { mutableStateOf(false) }
     var drawerPage by remember { mutableStateOf(MxDrawerPage.NONE) }
 
@@ -708,7 +716,7 @@ private fun MxPlayerWindow(
     }
 
     val anyDialogOpen = showDecoderDialog || showJellyfinStreamDialog || showAudioDialog ||
-        showSubtitleDialog || showMoreMenuDialog || drawerPage != MxDrawerPage.NONE
+        showSubtitleDialog || showZoomDialog || showSpeedDialog || showMoreMenuDialog || drawerPage != MxDrawerPage.NONE
     LaunchedEffect(showOsd, uiState.isPlaying, anyDialogOpen, isSwipeSeeking, settings.osdAutoHideSec) {
         if (showOsd && uiState.isPlaying && !anyDialogOpen && !isSwipeSeeking) {
             delay((settings.osdAutoHideSec.coerceIn(2, 8) * 1000L))
@@ -782,7 +790,7 @@ private fun MxPlayerWindow(
             update = { view ->
                 view.player = engine.exoPlayer
                 view.resizeMode = when (uiState.aspectMode) {
-                    AspectRatioMode.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    AspectRatioMode.FIT, AspectRatioMode.CUSTOM -> AspectRatioFrameLayout.RESIZE_MODE_FIT
                     AspectRatioMode.CROP -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                     AspectRatioMode.STRETCH -> AspectRatioFrameLayout.RESIZE_MODE_FILL
                     AspectRatioMode.ORIGINAL_100 -> AspectRatioFrameLayout.RESIZE_MODE_FIXED_HEIGHT
@@ -1228,7 +1236,16 @@ private fun MxPlayerWindow(
                     IconButton(onClick = { showAudioDialog = true }, modifier = Modifier.size(36.dp)) {
                         Icon(Icons.Rounded.Audiotrack, "Audio", tint = Color.White, modifier = Modifier.size(20.dp))
                     }
-                    IconButton(onClick = { showSubtitleDialog = true }, modifier = Modifier.size(36.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .combinedClickable(
+                                onClick = { showSubtitleDialog = true },
+                                onLongClick = { drawerPage = MxDrawerPage.DISPLAY_SETTINGS }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Icon(Icons.Rounded.Subtitles, "Subtitle", tint = Color.White, modifier = Modifier.size(20.dp))
                     }
                     IconButton(onClick = { drawerPage = MxDrawerPage.MAIN_GRID }, modifier = Modifier.size(36.dp)) {
@@ -1236,59 +1253,145 @@ private fun MxPlayerWindow(
                     }
                 }
 
-                // COLLAPSIBLE QUICK STRIP (SEMI-TRANSPARAN ALA MX PLAYER 1.jpeg)
+                // COLLAPSIBLE QUICK STRIP PERSIS MX PLAYER (1.jpeg = ikon saja | 15.jpeg = expanded dengan detail teks)
                 Row(
                     modifier = Modifier
                         .padding(horizontal = 14.dp)
                         .horizontalScroll(rememberScrollState()),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    horizontalArrangement = Arrangement.spacedBy(if (quickToolsExpanded) 12.dp else 10.dp)
                 ) {
-                    Surface(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .clickable { quickToolsExpanded = !quickToolsExpanded },
-                        color = Color(0x66000000),
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, Color(0x44FFFFFF))
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (quickToolsExpanded) Icons.Rounded.ChevronLeft else Icons.Rounded.ChevronRight,
-                                contentDescription = "Lipat",
-                                tint = Color.White,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-
-                    if (quickToolsExpanded) {
-                        MxQuickActionChip(
+                    if (!quickToolsExpanded) {
+                        // Mode Ringkas (1.jpeg & 14.jpeg): 5 ikon bersih tanpa teks + ">"
+                        MxIconOnlyTool(
                             icon = Icons.Rounded.Equalizer,
-                            label = if (uiState.eqPresetIndex == 0) "EQ" else EQ_PRESET_NAMES[uiState.eqPresetIndex].substringBefore(" "),
+                            activeColor = if (uiState.eqPresetIndex != 0) PxColors.DirectPlayGreen else null,
+                            onClick = { drawerPage = MxDrawerPage.EQUALIZER }
+                        )
+                        MxSpeedTextTool(
+                            speed = uiState.playbackSpeed,
+                            showLabel = false,
+                            onClick = {
+                                val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+                                val next = speeds[(speeds.indexOf(uiState.playbackSpeed).coerceAtLeast(0) + 1) % speeds.size]
+                                engine.setSpeed(next)
+                                flashCenterToast("Kecepatan ${next}x")
+                            },
+                            onLongClick = { showSpeedDialog = true }
+                        )
+                        MxIconOnlyTool(
+                            icon = Icons.Rounded.CameraAlt,
+                            showRedDot = hasRedAlertDot,
+                            onClick = {
+                                showOsd = false
+                                onCaptureScreenshot { msg -> flashCenterToast(msg) }
+                            }
+                        )
+                        MxIconOnlyTool(
+                            icon = Icons.Rounded.Headphones,
+                            activeColor = if (bgPlay) PxColors.DirectPlayGreen else null,
+                            onClick = {
+                                bgPlay = !bgPlay
+                                onToggleBgPlay(bgPlay)
+                                flashCenterToast(if (bgPlay) "Putar Latar: AKTIF" else "Putar Latar: MATI")
+                            }
+                        )
+                        MxIconOnlyTool(
+                            icon = Icons.Rounded.ScreenRotation,
+                            onClick = onToggleOrientation
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .clickable { quickToolsExpanded = true },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.ChevronRight, "Perluas", tint = Color.White, modifier = Modifier.size(22.dp))
+                        }
+                    } else {
+                        // Mode Diperluas (15.jpeg): semua alat lengkap dengan ikon di atas & detail teks di bawah + "<"
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .clickable { quickToolsExpanded = false },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.ChevronLeft, "Lipat", tint = Color.White, modifier = Modifier.size(22.dp))
+                        }
+                        MxExpandedToolItem(
+                            icon = Icons.Rounded.Nightlight,
+                            label = "Mode\nmalam",
+                            activeColor = if (nightMode) PxColors.TranscodeAmber else null
+                        ) { nightMode = !nightMode }
+
+                        MxExpandedToolItem(
+                            icon = Icons.Rounded.Repeat,
+                            label = when (uiState.repeatMode) {
+                                1 -> "Ulangi 1"
+                                2 -> "Ulangi\nSemua"
+                                else -> "Ulangi"
+                            },
+                            activeColor = if (uiState.repeatMode != 0) PxColors.DirectPlayGreen else null
+                        ) {
+                            val next = (uiState.repeatMode + 1) % 3
+                            engine.setRepeatMode(next)
+                            flashCenterToast(when (next) { 1 -> "Ulangi 1 Video"; 2 -> "Ulangi Semua"; else -> "Ulangi: Mati" })
+                        }
+
+                        MxExpandedToolItem(
+                            icon = if (uiState.isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                            label = "Bisu",
+                            activeColor = if (uiState.isMuted) PxColors.Destructive else null
+                        ) { engine.setMuted(!uiState.isMuted) }
+
+                        val sleepLabel = when {
+                            sleepAtEndOfVideo -> "Akhir\nVideo"
+                            sleepTimerRemainingSec != null -> "${(sleepTimerRemainingSec!! + 59) / 60} mnt"
+                            else -> "Pewaktu\ntidur"
+                        }
+                        MxExpandedToolItem(
+                            icon = Icons.Rounded.Bedtime,
+                            label = sleepLabel,
+                            activeColor = if (sleepTimerRemainingSec != null || sleepAtEndOfVideo) PxColors.TranscodeAmber else null
+                        ) { drawerPage = MxDrawerPage.SLEEP_TIMER }
+
+                        MxExpandedToolItem(
+                            icon = Icons.Rounded.Repeat,
+                            label = when {
+                                uiState.abLoopEndMs != null -> "A-B\nAktif"
+                                uiState.abLoopStartMs != null -> "Set B"
+                                else -> "Ulangi A-B"
+                            },
+                            activeColor = if (uiState.abLoopStartMs != null) PxColors.TranscodeAmber else null
+                        ) { engine.toggleAbLoopPoint() }
+
+                        MxExpandedToolItem(
+                            icon = Icons.Rounded.Equalizer,
+                            label = "Ekualiser",
                             activeColor = if (uiState.eqPresetIndex != 0) PxColors.DirectPlayGreen else null
                         ) { drawerPage = MxDrawerPage.EQUALIZER }
 
-                        MxQuickActionChip(
-                            icon = Icons.Rounded.Speed,
-                            label = "${uiState.playbackSpeed}x",
-                            activeColor = if (uiState.playbackSpeed != 1.0f) PxColors.DirectPlayGreen else null
-                        ) {
-                            val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
-                            val next = speeds[(speeds.indexOf(uiState.playbackSpeed).coerceAtLeast(0) + 1) % speeds.size]
-                            engine.setSpeed(next)
-                            flashCenterToast("Kecepatan ${next}x")
-                        }
+                        MxSpeedTextTool(
+                            speed = uiState.playbackSpeed,
+                            showLabel = true,
+                            onClick = { showSpeedDialog = true },
+                            onLongClick = { showSpeedDialog = true }
+                        )
 
-                        MxQuickActionChip(Icons.Rounded.CameraAlt, "Foto") {
+                        MxExpandedToolItem(
+                            icon = Icons.Rounded.CameraAlt,
+                            label = "Screenshot",
+                            showRedDot = hasRedAlertDot
+                        ) {
                             showOsd = false
                             onCaptureScreenshot { msg -> flashCenterToast(msg) }
                         }
 
-                        MxQuickActionChip(
+                        MxExpandedToolItem(
                             icon = Icons.Rounded.Headphones,
-                            label = "Latar",
+                            label = "Mainkan\ndi Latar",
                             activeColor = if (bgPlay) PxColors.DirectPlayGreen else null
                         ) {
                             bgPlay = !bgPlay
@@ -1296,40 +1399,11 @@ private fun MxPlayerWindow(
                             flashCenterToast(if (bgPlay) "Putar Latar: AKTIF" else "Putar Latar: MATI")
                         }
 
-                        MxQuickActionChip(Icons.Rounded.ScreenRotation, "Rotasi", onClick = onToggleOrientation)
-
-                        val sleepLabel = when {
-                            sleepAtEndOfVideo -> "Akhir"
-                            sleepTimerRemainingSec != null -> "${(sleepTimerRemainingSec!! + 59) / 60}m"
-                            else -> "Tidur"
-                        }
-                        MxQuickActionChip(
-                            icon = Icons.Rounded.Bedtime,
-                            label = sleepLabel,
-                            activeColor = if (sleepTimerRemainingSec != null || sleepAtEndOfVideo) PxColors.TranscodeAmber else null
-                        ) { drawerPage = MxDrawerPage.SLEEP_TIMER }
-
-                        MxQuickActionChip(
-                            icon = Icons.Rounded.Repeat,
-                            label = when {
-                                uiState.abLoopEndMs != null -> "A-B"
-                                uiState.abLoopStartMs != null -> "Set B"
-                                else -> "A-B"
-                            },
-                            activeColor = if (uiState.abLoopStartMs != null) PxColors.TranscodeAmber else null
-                        ) { engine.toggleAbLoopPoint() }
-
-                        MxQuickActionChip(
-                            icon = Icons.Rounded.Nightlight,
-                            label = "Malam",
-                            activeColor = if (nightMode) PxColors.TranscodeAmber else null
-                        ) { nightMode = !nightMode }
-
-                        MxQuickActionChip(
-                            icon = if (uiState.isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                            label = if (uiState.isMuted) "Bisu" else "Suara",
-                            activeColor = if (uiState.isMuted) PxColors.Destructive else null
-                        ) { engine.setMuted(!uiState.isMuted) }
+                        MxExpandedToolItem(
+                            icon = Icons.Rounded.ScreenRotation,
+                            label = "Rotasi\nLayar",
+                            onClick = onToggleOrientation
+                        )
                     }
                 }
 
@@ -1350,18 +1424,13 @@ private fun MxPlayerWindow(
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
                         )
-                        Slider(
-                            value = uiState.positionMs.toFloat().coerceIn(0f, dur.toFloat()),
-                            onValueChange = { engine.seekTo(it.toLong()) },
-                            valueRange = 0f..dur.toFloat(),
+                        MxSlimSeekBar(
+                            positionMs = uiState.positionMs,
+                            durationMs = dur,
+                            onSeekTo = { engine.seekTo(it) },
                             modifier = Modifier
                                 .weight(1f)
-                                .height(24.dp),
-                            colors = SliderDefaults.colors(
-                                thumbColor = Color.White,
-                                activeTrackColor = Color.White,
-                                inactiveTrackColor = Color(0x55FFFFFF)
-                            )
+                                .height(26.dp)
                         )
                         val rightTime = if (showRemainingTime && uiState.durationMs > 0L) {
                             "−${formatTime((uiState.durationMs - uiState.positionMs).coerceAtLeast(0L))}"
@@ -1440,28 +1509,38 @@ private fun MxPlayerWindow(
                             IconButton(onClick = onEnterPip) {
                                 Icon(Icons.Rounded.PictureInPictureAlt, "PiP", tint = Color.White, modifier = Modifier.size(21.dp))
                             }
-                            IconButton(
-                                onClick = {
-                                    if (zoomScale != 1f || panOffset != Offset.Zero) {
-                                        zoomScale = 1f
-                                        panOffset = Offset.Zero
-                                        flashCenterToast("RESET 100%")
-                                    } else {
-                                        val modes = AspectRatioMode.entries
-                                        val next = modes[(modes.indexOf(uiState.aspectMode) + 1) % modes.size]
-                                        engine.setAspectMode(next)
-                                        flashCenterToast(
-                                            when (next) {
-                                                AspectRatioMode.FIT -> "PAS LAYAR"
-                                                AspectRatioMode.CROP -> "POTONG (CROP)"
-                                                AspectRatioMode.STRETCH -> "RENTANGKAN"
-                                                AspectRatioMode.ORIGINAL_100 -> "UKURAN 100%"
-                                            }
-                                        )
-                                    }
-                                }
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .combinedClickable(
+                                        onClick = {
+                                            val cycleModes = listOf(
+                                                AspectRatioMode.FIT,
+                                                AspectRatioMode.STRETCH,
+                                                AspectRatioMode.CROP,
+                                                AspectRatioMode.ORIGINAL_100
+                                            )
+                                            zoomScale = 1f
+                                            panOffset = Offset.Zero
+                                            val curIdx = cycleModes.indexOf(uiState.aspectMode).coerceAtLeast(0)
+                                            val next = cycleModes[(curIdx + 1) % cycleModes.size]
+                                            engine.setAspectMode(next)
+                                            flashCenterToast(
+                                                when (next) {
+                                                    AspectRatioMode.FIT -> "PAS KE LAYAR"
+                                                    AspectRatioMode.STRETCH -> "RENTANGKAN"
+                                                    AspectRatioMode.CROP -> "POTONG"
+                                                    AspectRatioMode.ORIGINAL_100 -> "100%"
+                                                    AspectRatioMode.CUSTOM -> "KUSTOM ${(zoomScale * 100).toInt()}%"
+                                                }
+                                            )
+                                        },
+                                        onLongClick = { showZoomDialog = true }
+                                    ),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Rounded.AspectRatio, "Rasio", tint = Color.White, modifier = Modifier.size(22.dp))
+                                Icon(Icons.Rounded.AspectRatio, "Perbesaran Video", tint = Color.White, modifier = Modifier.size(22.dp))
                             }
                         }
                     }
@@ -1513,11 +1592,8 @@ private fun MxPlayerWindow(
                         nightMode = nightMode,
                         hasPlaylist = playlistTitles.size > 1,
                         onAspectRatio = {
-                            val modes = AspectRatioMode.entries
-                            val next = modes[(modes.indexOf(uiState.aspectMode) + 1) % modes.size]
-                            engine.setAspectMode(next)
                             drawerPage = MxDrawerPage.NONE
-                            flashCenterToast(next.name.replace("_", " "))
+                            showZoomDialog = true
                         },
                         onCycleLongPressSpeed = {
                             val opts = listOf(1.5f, 2.0f, 2.5f, 3.0f)
@@ -1873,6 +1949,135 @@ private fun MxPlayerWindow(
         }
     }
 
+    // DIALOG PERBESARAN VIDEO PERSIS MX PLAYER (14.jpeg: Pas ke Layar / Rentangkan / Potong / 100% / Kustom)
+    if (showZoomDialog) {
+        MxOverlayDialog(title = "Perbesaran Video", onDismiss = { showZoomDialog = false }) {
+            val zoomOpts = listOf(
+                AspectRatioMode.FIT to "Pas ke Layar",
+                AspectRatioMode.STRETCH to "Rentangkan",
+                AspectRatioMode.CROP to "Potong",
+                AspectRatioMode.ORIGINAL_100 to "100%",
+                AspectRatioMode.CUSTOM to "Kustom (${(zoomScale * 100).toInt()}%)"
+            )
+            zoomOpts.forEachIndexed { idx, (mode, label) ->
+                if (idx > 0) HorizontalDivider(color = Color(0xFF222222))
+                val active = uiState.aspectMode == mode
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            engine.setAspectMode(mode)
+                            if (mode != AspectRatioMode.CUSTOM) {
+                                zoomScale = 1f
+                                panOffset = Offset.Zero
+                                showZoomDialog = false
+                                flashCenterToast(label.uppercase())
+                            } else if (zoomScale == 1f) {
+                                zoomScale = 1.15f
+                            }
+                        }
+                        .padding(vertical = 12.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(18.dp)
+                            .border(1.8.dp, if (active) Color.White else Color(0xFF666666), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (active) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White)
+                            )
+                        }
+                    }
+                    Text(
+                        text = label,
+                        color = if (active) Color.White else Color(0xFFD4D4D4),
+                        fontSize = 14.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
+                    )
+                }
+            }
+            if (uiState.aspectMode == AspectRatioMode.CUSTOM) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Slider(
+                    value = zoomScale,
+                    onValueChange = { zoomScale = it.coerceIn(0.5f, 2.5f) },
+                    valueRange = 0.5f..2.5f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = Color.White,
+                        activeTrackColor = Color.White,
+                        inactiveTrackColor = Color(0x44FFFFFF)
+                    )
+                )
+            }
+        }
+    }
+
+    // DIALOG KECEPATAN PEMUTARAN (Hold tombol 1X)
+    if (showSpeedDialog) {
+        MxOverlayDialog(title = "Kecepatan Pemutaran", onDismiss = { showSpeedDialog = false }) {
+            Text("Kecepatan Video Saat Ini (${uiState.playbackSpeed}x)", color = Color(0xFFA3A3A3), fontSize = 11.5.sp)
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f, 4.0f).forEach { sp ->
+                    val active = uiState.playbackSpeed == sp
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                engine.setSpeed(sp)
+                                flashCenterToast("Kecepatan ${sp}x")
+                            },
+                        color = if (active) Color.White else Color(0xFF1F1F1F),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = "${sp}x",
+                            color = if (active) Color.Black else Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+            HorizontalDivider(color = Color(0xFF222222))
+            Spacer(modifier = Modifier.height(10.dp))
+            Text("Kecepatan Tekan-Tahan Layar (${settings.longPressSpeed}x)", color = Color(0xFFA3A3A3), fontSize = 11.5.sp)
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(1.5f, 2.0f, 2.5f, 3.0f).forEach { sp ->
+                    val active = settings.longPressSpeed == sp
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onUpdateSettings(settings.copy(longPressSpeed = sp)) },
+                        color = if (active) PxColors.DirectPlayGreen else Color(0xFF1F1F1F),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = "${sp}x",
+                            color = if (active) Color.Black else Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     if (showMoreMenuDialog) {
         MxOverlayDialog(title = "Opsi Pemutaran", onDismiss = { showMoreMenuDialog = false }) {
             Text("Kecepatan Pemutaran", color = Color(0xFF8A8A8A), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
@@ -1919,31 +2124,184 @@ private fun MxPlayerWindow(
     }
 }
 
+/**
+ * Seekbar tipis & presisi ala MX Player (3dp track + 12dp circular thumb, responsif tap & drag).
+ */
 @Composable
-private fun MxQuickActionChip(
+private fun MxSlimSeekBar(
+    positionMs: Long,
+    durationMs: Long,
+    onSeekTo: (Long) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val safeDur = durationMs.coerceAtLeast(1L)
+    val fraction = (positionMs.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f)
+    Box(
+        modifier = modifier
+            .pointerInput(safeDur) {
+                detectTapGestures { offset ->
+                    val ratio = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    onSeekTo((ratio * safeDur).toLong())
+                }
+            }
+            .pointerInput(safeDur) {
+                detectHorizontalDragGestures { change, _ ->
+                    change.consume()
+                    val ratio = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    onSeekTo((ratio * safeDur).toLong())
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val cy = size.height / 2f
+            val padX = 6.dp.toPx()
+            val trackW = (size.width - padX * 2f).coerceAtLeast(1f)
+            val thumbX = padX + trackW * fraction
+            val strokeW = 3.dp.toPx()
+
+            // Track background
+            drawLine(
+                color = Color(0x55FFFFFF),
+                start = Offset(padX, cy),
+                end = Offset(padX + trackW, cy),
+                strokeWidth = strokeW,
+                cap = StrokeCap.Round
+            )
+            // Active progress
+            drawLine(
+                color = Color.White,
+                start = Offset(padX, cy),
+                end = Offset(thumbX, cy),
+                strokeWidth = strokeW,
+                cap = StrokeCap.Round
+            )
+            // Crisp circular thumb
+            drawCircle(
+                color = Color.White,
+                radius = 6.dp.toPx(),
+                center = Offset(thumbX, cy)
+            )
+        }
+    }
+}
+
+@Composable
+private fun MxIconOnlyTool(
+    icon: ImageVector,
+    activeColor: Color? = null,
+    showRedDot: Boolean = false,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = activeColor ?: Color.White,
+            modifier = Modifier.size(22.dp)
+        )
+        if (showRedDot) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .align(Alignment.TopEnd)
+                    .padding(top = 1.dp, end = 1.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFFEF4444))
+            )
+        }
+    }
+}
+
+@kotlin.OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MxSpeedTextTool(
+    speed: Float,
+    showLabel: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    val labelVal = if (speed == speed.toInt().toFloat()) "${speed.toInt()}X" else "${speed}X"
+    val tint = if (speed != 1.0f) PxColors.DirectPlayGreen else Color.White
+    Column(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier.height(26.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = labelVal,
+                color = tint,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+        }
+        if (showLabel) {
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = "Kecepatan",
+                color = Color(0xE6FFFFFF),
+                fontSize = 10.sp,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
+private fun MxExpandedToolItem(
     icon: ImageVector,
     label: String,
     activeColor: Color? = null,
+    showRedDot: Boolean = false,
     onClick: () -> Unit
 ) {
     val tint = activeColor ?: Color.White
-    Surface(
+    Column(
         modifier = Modifier
-            .height(30.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .clickable(onClick = onClick),
-        color = Color(0x66000000),
-        shape = RoundedCornerShape(999.dp),
-        border = BorderStroke(1.dp, activeColor ?: Color(0x44FFFFFF))
+            .width(56.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Icon(icon, null, tint = tint, modifier = Modifier.size(14.dp))
-            Text(label, color = tint, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        Box {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = tint,
+                modifier = Modifier.size(22.dp)
+            )
+            if (showRedDot) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .align(Alignment.TopEnd)
+                        .clip(CircleShape)
+                        .background(Color(0xFFEF4444))
+                )
+            }
         }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = label,
+            color = if (activeColor != null) activeColor else Color(0xE6FFFFFF),
+            fontSize = 10.sp,
+            lineHeight = 12.sp,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            maxLines = 2
+        )
     }
 }
 

@@ -8,7 +8,7 @@ import java.util.UUID
 enum class MediaSourceMode { UNSET, LOCAL, JELLYFIN }
 enum class DecoderMode { HW_PLUS, HW, SW }
 enum class JellyfinStreamMode { DIRECT_PLAY, SMART_AUTO, TRANSCODE }
-enum class AspectRatioMode { FIT, CROP, STRETCH, ORIGINAL_100 }
+enum class AspectRatioMode { FIT, STRETCH, CROP, ORIGINAL_100, CUSTOM }
 enum class SortOrderMode { DATE_DESC, NAME_ASC, SIZE_DESC, DURATION_DESC }
 
 data class JellyfinServerAccount(

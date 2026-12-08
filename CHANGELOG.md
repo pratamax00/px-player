@@ -2,6 +2,12 @@
 
 Semua perubahan penting pada proyek ini dicatat dalam berkas ini.
 
+## [v0.4.1] — 2026-12-08
+
+- **5 Mode Perbesaran Video + Hold Dialog (Persis MX Player):** Melengkapi mode `Pas ke Layar`, `Rentangkan`, `Potong`, `100%`, dan `Kustom` (slider `50%–250%`). Ketuk singkat tombol Perbesaran untuk ganti cepat, **tekan tahan (hold)** untuk membuka dialog pilihan radio.
+- **Aksi Hold pada Tombol OSD:** Tekan tahan tombol `1X` membuka dialog kecepatan (`0.25x–4.0x` + atur kecepatan *Long-Press FF*), dan tekan tahan tombol `CC` langsung membuka pengaturan teks subtitle.
+- **Quick-Bar Ringkas vs Diperluas (`>` / `<`) & Seekbar Tipis ala MX Player:** Saat dilipat hanya tampil 5 ikon bersih tanpa teks; saat diperluas (`>`) tampil semua ikon lengkap dengan label teks di bawahnya. Seekbar diganti `MxSlimSeekBar` tipis (`3dp` track + thumb `12dp`).
+
 ## [v0.4.0] — 2026-12-08
 
 - **Perbaikan Total Bug HUD Volume/Kecerahan/Seek Nyangkut:** Menambahkan blok `try/finally` pada `awaitEachGesture`, flag `isGestureActive`, `hudNonce`, dan safety watchdog sehingga overlay Volume, Kecerahan, serta Seek dijamin langsung menghilang rapi begitu jari dilepas atau gesture terinterupsi sistem.
