@@ -1,7 +1,6 @@
 package com.pratamax.pxplayer.ui.screens
 
 import android.graphics.Bitmap
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -80,7 +79,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -98,6 +96,8 @@ import com.pratamax.pxplayer.core.storage.JellyfinServerAccount
 import com.pratamax.pxplayer.core.storage.JellyfinStreamMode
 import com.pratamax.pxplayer.ui.components.CircleIconAction
 import com.pratamax.pxplayer.ui.components.SectionLabel
+import com.pratamax.pxplayer.ui.components.SmallPillTag
+import com.pratamax.pxplayer.ui.components.pxPressClickable
 import com.pratamax.pxplayer.ui.theme.PxColors
 import kotlinx.coroutines.launch
 
@@ -122,9 +122,10 @@ fun JellyfinLibraryScreen(
     onSelectAccount: (String) -> Unit,
     onRemoveAccount: (String) -> Unit,
     onUpdateDefaultStreamMode: (JellyfinStreamMode, Int) -> Unit,
-    onLaunchPlayback: (JellyfinPlayPayload) -> Unit
+    onLaunchPlayback: (JellyfinPlayPayload) -> Unit,
+    onNotify: (String) -> Unit = {},
+    updateBannerSlot: @Composable () -> Unit = {}
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var showAddServerForm by remember { mutableStateOf(false) }
@@ -243,7 +244,7 @@ fun JellyfinLibraryScreen(
                         )
                     }.onFailure { err ->
                         libraryError = err.message
-                        Toast.makeText(context, err.message ?: "Gagal membuka stream Jellyfin", Toast.LENGTH_LONG).show()
+                        onNotify(err.message ?: "Gagal membuka stream Jellyfin")
                     }
                     isResolvingStream = false
                 }
@@ -289,7 +290,7 @@ fun JellyfinLibraryScreen(
                         )
                     }.onFailure { err ->
                         libraryError = err.message
-                        Toast.makeText(context, err.message ?: "Gagal membuka stream Jellyfin", Toast.LENGTH_LONG).show()
+                        onNotify(err.message ?: "Gagal membuka stream Jellyfin")
                     }
                     isResolvingStream = false
                 }
@@ -378,6 +379,9 @@ fun JellyfinLibraryScreen(
                     }
                 }
             }
+
+            // IN-FLOW FLOATING UPDATE BANNER DI BAWAH HEADER (IDENTIK PX-CLONE)
+            updateBannerSlot()
 
             AnimatedVisibility(
                 visible = showSearchBar,
@@ -1408,7 +1412,7 @@ private fun ModeChoiceButton(
     Surface(
         modifier = modifier
             .clip(RoundedCornerShape(11.dp))
-            .clickable(onClick = onClick),
+            .pxPressClickable(pressedScale = 0.96f, onClick = onClick),
         color = if (selected) activeColor.copy(alpha = 0.16f) else PxColors.Background,
         shape = RoundedCornerShape(11.dp),
         border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) activeColor else PxColors.Border)
@@ -1422,22 +1426,7 @@ private fun ModeChoiceButton(
 
 @Composable
 private fun LibraryChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    Surface(
-        modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick),
-        color = if (selected) PxColors.Primary else PxColors.Surface,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, if (selected) PxColors.Primary else PxColors.Border)
-    ) {
-        Text(
-            text = label,
-            fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) PxColors.OnPrimary else PxColors.TextSecondary,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-        )
-    }
+    SmallPillTag(text = label, active = selected, onClick = onClick)
 }
 
 @Composable

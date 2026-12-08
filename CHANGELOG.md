@@ -2,6 +2,12 @@
 
 Semua perubahan penting pada proyek ini dicatat dalam berkas ini.
 
+## [v0.3.2] — 2026-12-08
+
+- **Mekanisme Notifikasi & Posisi Update Banner Identik PX-Clone:** Mengganti seluruh `Toast` sistem Android menjadi in-app `Scaffold` + `SnackbarHost` bergaya PX-Clone, serta menempatkan `FloatingUpdateBanner` tepat di bawah header pada tab **Lokal** maupun **Jellyfin**.
+- **Animasi Klik Tombol & Transisi Layar Identik PX-Clone:** Menambahkan `pxPressClickable` (*spring press-scale* `0.95f` ala PX-Clone) pada tombol bulat, pill tag, segmented bar, bottom bar, kartu folder/video, dan tombol aksi, plus transisi antar-tab `AnimatedContent` berbasis spring 120Hz.
+- **Tampilan Tombol & Bottom Bar `68dp` Identik PX-Clone:** Menyelaraskan docked bottom bar (`68dp`, ikon `22dp` di atas teks `11sp SemiBold` + indikator hijau `8dp`), `SmallPillTag` (`32dp`, radius `10dp`), dan `SegmentedTabItem` (`32dp`) agar seragam dengan PX-Clone.
+
 ## [v0.3.1] — 2026-12-08
 
 - **Perbaikan Koneksi & Pemutaran Server Jellyfin (Setara Findroid):** Menambahkan auto-probe URL cerdas (`https://`, `:8096`, `:8920`, pembersihan `/web/index.html` & fragment `#`), penanganan manual redirect lintas protokol `HTTP ↔ HTTPS` tanpa menghilangkan body `POST`, header standar `Authorization: MediaBrowser ...` + `X-Emby-Token` + `User-Agent` ramah reverse proxy (Cloudflare/Nginx/Caddy), serta dukungan header & cross-protocol redirect langsung di `Media3Engine`.

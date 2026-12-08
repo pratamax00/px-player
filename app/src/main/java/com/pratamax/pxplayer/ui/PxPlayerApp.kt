@@ -2,13 +2,19 @@ package com.pratamax.pxplayer.ui
 
 import android.graphics.Bitmap
 import android.net.Uri
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -63,6 +69,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -106,6 +117,7 @@ import com.pratamax.pxplayer.ui.components.FloatingUpdateBanner
 import com.pratamax.pxplayer.ui.components.PxPlayerLogoBox
 import com.pratamax.pxplayer.ui.components.PxSplashScreen
 import com.pratamax.pxplayer.ui.components.SegmentedTabItem
+import com.pratamax.pxplayer.ui.components.pxPressClickable
 import com.pratamax.pxplayer.ui.screens.JellyfinLibraryScreen
 import com.pratamax.pxplayer.ui.screens.JellyfinPlayPayload
 import com.pratamax.pxplayer.ui.screens.SettingsScreen
@@ -148,8 +160,18 @@ fun PxPlayerApp(
     onRequestPermission: () -> Unit,
     onPlayMedia: (PlayRequest) -> Unit
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    fun showNotice(msg: String) {
+        snackbarHostState.currentSnackbarData?.dismiss()
+        scope.launch {
+            snackbarHostState.showSnackbar(
+                message = msg,
+                duration = SnackbarDuration.Short
+            )
+        }
+    }
 
     var snapshot by remember { mutableStateOf(store.load()) }
     var showSplash by remember { mutableStateOf(true) }
@@ -193,7 +215,7 @@ fun PxPlayerApp(
 
     LaunchedEffect(externalFeedback) {
         if (externalFeedback != null) {
-            Toast.makeText(context, externalFeedback, Toast.LENGTH_SHORT).show()
+            showNotice(externalFeedback)
             onConsumeFeedback()
         }
     }
@@ -258,269 +280,321 @@ fun PxPlayerApp(
             return@PxPlayerTheme
         }
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(PxColors.Background)
-        ) {
+        val updateBannerContent: @Composable () -> Unit = {
+            AnimatedVisibility(
+                visible = availableRelease != null && !updateBannerDismissed,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                availableRelease?.let { rel ->
+                    Column {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        FloatingUpdateBanner(
+                            release = rel,
+                            isDownloading = isDownloadingUpdate,
+                            downloadProgress = downloadProgress,
+                            onUpdateClick = {
+                                val url = rel.apkDownloadUrl ?: return@FloatingUpdateBanner
+                                scope.launch {
+                                    isDownloadingUpdate = true
+                                    updater.downloadApk(url) { p -> downloadProgress = p }
+                                        .onSuccess { file ->
+                                            isDownloadingUpdate = false
+                                            updater.launchApkInstaller(file)
+                                        }
+                                        .onFailure { err ->
+                                            isDownloadingUpdate = false
+                                            showNotice(err.message ?: "Gagal mengunduh APK")
+                                        }
+                                }
+                            },
+                            onDismiss = { updateBannerDismissed = true }
+                        )
+                    }
+                }
+            }
+        }
+
+        Scaffold(
+            containerColor = PxColors.Background,
+            snackbarHost = {
+                SnackbarHost(hostState = snackbarHostState) { data ->
+                    Snackbar(
+                        snackbarData = data,
+                        shape = RoundedCornerShape(14.dp),
+                        containerColor = PxColors.SurfaceElevated,
+                        contentColor = PxColors.TextPrimary
+                    )
+                }
+            }
+        ) { innerPadding ->
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .background(PxColors.Background)
+                    .padding(bottom = innerPadding.calculateBottomPadding())
                     .statusBarsPadding()
-                    .navigationBarsPadding()
             ) {
-                // IN-FLOW FLOATING UPDATE BANNER (100% Identik PX-Clone, Rapi Tanpa Menumpuk Konten)
-                AnimatedVisibility(
-                    visible = availableRelease != null && !updateBannerDismissed && activeTab != TAB_SETTINGS,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
-                ) {
-                    availableRelease?.let { rel ->
-                        Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp)) {
-                            FloatingUpdateBanner(
-                                release = rel,
-                                isDownloading = isDownloadingUpdate,
-                                downloadProgress = downloadProgress,
-                                onUpdateClick = {
-                                    val url = rel.apkDownloadUrl ?: return@FloatingUpdateBanner
-                                    scope.launch {
-                                        isDownloadingUpdate = true
-                                        updater.downloadApk(url) { p -> downloadProgress = p }
-                                            .onSuccess { file ->
-                                                isDownloadingUpdate = false
-                                                updater.launchApkInstaller(file)
-                                            }
-                                            .onFailure { err ->
-                                                isDownloadingUpdate = false
-                                                Toast.makeText(context, err.message ?: "Gagal mengunduh APK", Toast.LENGTH_SHORT).show()
-                                            }
-                                    }
-                                },
-                                onDismiss = { updateBannerDismissed = true }
-                            )
-                        }
-                    }
-                }
-
-                // MAIN TAB CONTENT
+                // MAIN TAB CONTENT WITH PX-CLONE SPRING TRANSITION
                 Box(modifier = Modifier.weight(1f)) {
-                    when (activeTab) {
-                        TAB_LOCAL -> {
-                            LocalLibraryPane(
-                                snapshot = snapshot,
-                                localVideos = localVideos,
-                                isScanning = isScanning,
-                                localSegment = localSegment,
-                                onSelectSegment = { localSegment = it },
-                                openedFolderName = openedFolderName,
-                                onOpenFolder = { openedFolderName = it },
-                                showSearchBar = showSearchBar,
-                                onToggleSearchBar = {
-                                    showSearchBar = !showSearchBar
-                                    if (!showSearchBar) searchQuery = ""
-                                },
-                                searchQuery = searchQuery,
-                                onSearchQueryChange = { searchQuery = it },
-                                isGridView = isGridView,
-                                onToggleGridView = { isGridView = !isGridView },
-                                onOpenSortDialog = { showSortDialog = true },
-                                onOpenStreamDialog = { showStreamDialog = true },
-                                onRefreshLocal = {
-                                    scope.launch {
-                                        isScanning = true
-                                        localVideos = localRepo.scanVideos()
-                                        isScanning = false
-                                    }
-                                },
-                                onRequestPermission = onRequestPermission,
-                                dismissedResumeKey = dismissedResumeKey,
-                                onDismissResume = { key -> dismissedResumeKey = key },
-                                onPlayHistoryEntry = { entry ->
-                                    onPlayMedia(
-                                        PlayRequest(
-                                            title = entry.title,
-                                            uri = Uri.parse(entry.uri),
-                                            mediaKey = entry.mediaKey,
-                                            sourceType = entry.sourceType,
-                                            startPosMs = entry.positionMs
-                                        )
-                                    )
-                                },
-                                onPlayLocalVideo = { video, listContext, fromStart, overrideDec, bgOnly ->
-                                    val historyMap = snapshot.history.associateBy { it.mediaKey }
-                                    val savedPos = if (fromStart || !snapshot.settings.autoResume) 0L else {
-                                        val prev = historyMap[video.mediaKey]
-                                        if (prev != null && video.durationMs > 0L && prev.positionMs < (video.durationMs * 95 / 100)) {
-                                            prev.positionMs
-                                        } else 0L
-                                    }
-                                    val idx = listContext.indexOfFirst { it.mediaKey == video.mediaKey }.coerceAtLeast(0)
-                                    onPlayMedia(
-                                        PlayRequest(
-                                            title = video.cleanTitle,
-                                            uri = video.uri,
-                                            mediaKey = video.mediaKey,
-                                            sourceType = "LOCAL",
-                                            startPosMs = savedPos,
-                                            overrideDecoder = overrideDec,
-                                            forceBackgroundPlay = bgOnly,
-                                            playlistUris = listContext.map { it.uri.toString() },
-                                            playlistTitles = listContext.map { it.cleanTitle },
-                                            playlistKeys = listContext.map { it.mediaKey },
-                                            playlistIndex = idx
-                                        )
-                                    )
-                                },
-                                onOpenVideoMenu = { selectedVideoForMenu = it }
-                            )
-                        }
-
-                        TAB_JELLYFIN -> {
-                            JellyfinLibraryScreen(
-                                accounts = snapshot.jellyfinAccounts,
-                                activeAccount = snapshot.activeJellyfinAccount,
-                                deviceId = snapshot.deviceId,
-                                defaultStreamMode = snapshot.settings.jellyfinStreamMode,
-                                defaultBitrateMbps = snapshot.settings.transcodeMaxBitrateMbps,
-                                onAccountAdded = { newAcc ->
-                                    snapshot = store.upsertJellyfinAccount(newAcc)
-                                    Toast.makeText(context, "Terhubung ke ${newAcc.serverName}", Toast.LENGTH_SHORT).show()
-                                },
-                                onSelectAccount = { accId ->
-                                    snapshot = store.selectJellyfinAccount(accId)
-                                },
-                                onRemoveAccount = { accId ->
-                                    snapshot = store.removeJellyfinAccount(accId)
-                                },
-                                onUpdateDefaultStreamMode = { mode, mbps ->
-                                    snapshot = store.updateSettings {
-                                        it.copy(jellyfinStreamMode = mode, transcodeMaxBitrateMbps = mbps)
-                                    }
-                                },
-                                onLaunchPlayback = { payload: JellyfinPlayPayload ->
-                                    val hasEpisodePlaylist = payload.episodePlaylistIds.size > 1
-                                    val epUris = if (hasEpisodePlaylist) {
-                                        payload.episodePlaylistIds.mapIndexed { idx, id ->
-                                            if (idx == payload.episodeIndex) payload.resolved.streamUrl else "jellyfin://$id"
+                    AnimatedContent(
+                        targetState = activeTab,
+                        transitionSpec = {
+                            val forward = targetState > initialState
+                            (fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
+                                slideInHorizontally(
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    ),
+                                    initialOffsetX = { if (forward) it / 8 else -it / 8 }
+                                )) togetherWith
+                                (fadeOut(spring(stiffness = Spring.StiffnessMedium)) +
+                                    slideOutHorizontally(
+                                        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                                        targetOffsetX = { if (forward) -it / 12 else it / 12 }
+                                    ))
+                        },
+                        label = "px_player_tab_transition"
+                    ) { currentTab ->
+                        when (currentTab) {
+                            TAB_LOCAL -> {
+                                LocalLibraryPane(
+                                    snapshot = snapshot,
+                                    localVideos = localVideos,
+                                    isScanning = isScanning,
+                                    localSegment = localSegment,
+                                    onSelectSegment = { localSegment = it },
+                                    openedFolderName = openedFolderName,
+                                    onOpenFolder = { openedFolderName = it },
+                                    showSearchBar = showSearchBar,
+                                    onToggleSearchBar = {
+                                        showSearchBar = !showSearchBar
+                                        if (!showSearchBar) searchQuery = ""
+                                    },
+                                    searchQuery = searchQuery,
+                                    onSearchQueryChange = { searchQuery = it },
+                                    isGridView = isGridView,
+                                    onToggleGridView = { isGridView = !isGridView },
+                                    onOpenSortDialog = { showSortDialog = true },
+                                    onOpenStreamDialog = { showStreamDialog = true },
+                                    onRefreshLocal = {
+                                        scope.launch {
+                                            isScanning = true
+                                            localVideos = localRepo.scanVideos()
+                                            isScanning = false
                                         }
-                                    } else emptyList()
-                                    val epKeys = if (hasEpisodePlaylist) {
-                                        payload.episodePlaylistIds.map { "jf:$it" }
-                                    } else emptyList()
-
-                                    onPlayMedia(
-                                        PlayRequest(
-                                            title = payload.title,
-                                            uri = Uri.parse(payload.resolved.streamUrl),
-                                            mediaKey = "jf:${payload.itemId}",
-                                            sourceType = "JELLYFIN",
-                                            startPosMs = payload.startPositionMs,
-                                            jellyfinItemId = payload.itemId,
-                                            jellyfinMediaSourceId = payload.resolved.mediaSourceId,
-                                            jellyfinPlaySessionId = payload.resolved.playSessionId,
-                                            jellyfinBadge = payload.resolved.badgeLabel,
-                                            playlistUris = epUris,
-                                            playlistTitles = payload.episodePlaylistTitles,
-                                            playlistKeys = epKeys,
-                                            playlistJellyfinIds = payload.episodePlaylistIds,
-                                            playlistIndex = payload.episodeIndex
+                                    },
+                                    onRequestPermission = onRequestPermission,
+                                    dismissedResumeKey = dismissedResumeKey,
+                                    onDismissResume = { key -> dismissedResumeKey = key },
+                                    onPlayHistoryEntry = { entry ->
+                                        onPlayMedia(
+                                            PlayRequest(
+                                                title = entry.title,
+                                                uri = Uri.parse(entry.uri),
+                                                mediaKey = entry.mediaKey,
+                                                sourceType = entry.sourceType,
+                                                startPosMs = entry.positionMs
+                                            )
                                         )
-                                    )
-                                }
-                            )
-                        }
+                                    },
+                                    onPlayLocalVideo = { video, listContext, fromStart, overrideDec, bgOnly ->
+                                        val historyMap = snapshot.history.associateBy { it.mediaKey }
+                                        val savedPos = if (fromStart || !snapshot.settings.autoResume) 0L else {
+                                            val prev = historyMap[video.mediaKey]
+                                            if (prev != null && video.durationMs > 0L && prev.positionMs < (video.durationMs * 95 / 100)) {
+                                                prev.positionMs
+                                            } else 0L
+                                        }
+                                        val idx = listContext.indexOfFirst { it.mediaKey == video.mediaKey }.coerceAtLeast(0)
+                                        onPlayMedia(
+                                            PlayRequest(
+                                                title = video.cleanTitle,
+                                                uri = video.uri,
+                                                mediaKey = video.mediaKey,
+                                                sourceType = "LOCAL",
+                                                startPosMs = savedPos,
+                                                overrideDecoder = overrideDec,
+                                                forceBackgroundPlay = bgOnly,
+                                                playlistUris = listContext.map { it.uri.toString() },
+                                                playlistTitles = listContext.map { it.cleanTitle },
+                                                playlistKeys = listContext.map { it.mediaKey },
+                                                playlistIndex = idx
+                                            )
+                                        )
+                                    },
+                                    onOpenVideoMenu = { selectedVideoForMenu = it },
+                                    updateBannerSlot = updateBannerContent
+                                )
+                            }
 
-                        else -> {
-                            SettingsScreen(
-                                settings = snapshot.settings,
-                                historyCount = snapshot.history.size,
-                                isCheckingUpdate = isCheckingUpdate,
-                                updateStatusMessage = updateStatusMessage,
-                                onUpdateSettings = { newSettings ->
-                                    snapshot = store.updateSettings { newSettings }
-                                    if (newSettings.defaultLocalView == "ALL_VIDEOS" && openedFolderName == null) {
-                                        localSegment = 1
-                                    } else if (newSettings.defaultLocalView == "FOLDERS" && openedFolderName == null) {
-                                        localSegment = 0
-                                    }
-                                },
-                                onResetSettings = {
-                                    snapshot = store.resetSettings()
-                                    Toast.makeText(context, "Setelan dikembalikan ke default", Toast.LENGTH_SHORT).show()
-                                },
-                                onClearHistory = {
-                                    snapshot = store.clearHistory()
-                                    Toast.makeText(context, "Riwayat tontonan dibersihkan", Toast.LENGTH_SHORT).show()
-                                },
-                                onCheckUpdate = {
-                                    scope.launch {
-                                        isCheckingUpdate = true
-                                        updateStatusMessage = "Memeriksa rilis terbaru di GitHub..."
-                                        updater.checkLatestRelease()
-                                            .onSuccess { info ->
-                                                isCheckingUpdate = false
-                                                if (info.isNewerThanCurrent && info.apkDownloadUrl != null) {
-                                                    availableRelease = info
-                                                    updateBannerDismissed = false
-                                                    updateStatusMessage = "Versi baru ${info.tagName} tersedia!"
-                                                    activeTab = if (snapshot.settings.preferredSource == MediaSourceMode.JELLYFIN) {
-                                                        TAB_JELLYFIN
-                                                    } else TAB_LOCAL
-                                                } else {
-                                                    updateStatusMessage = "Sudah versi terbaru (v${BuildConfig.VERSION_NAME})"
+                            TAB_JELLYFIN -> {
+                                JellyfinLibraryScreen(
+                                    accounts = snapshot.jellyfinAccounts,
+                                    activeAccount = snapshot.activeJellyfinAccount,
+                                    deviceId = snapshot.deviceId,
+                                    defaultStreamMode = snapshot.settings.jellyfinStreamMode,
+                                    defaultBitrateMbps = snapshot.settings.transcodeMaxBitrateMbps,
+                                    onAccountAdded = { newAcc ->
+                                        snapshot = store.upsertJellyfinAccount(newAcc)
+                                        showNotice("Terhubung ke ${newAcc.serverName}")
+                                    },
+                                    onSelectAccount = { accId ->
+                                        snapshot = store.selectJellyfinAccount(accId)
+                                    },
+                                    onRemoveAccount = { accId ->
+                                        snapshot = store.removeJellyfinAccount(accId)
+                                        showNotice("Server Jellyfin dihapus")
+                                    },
+                                    onUpdateDefaultStreamMode = { mode, mbps ->
+                                        snapshot = store.updateSettings {
+                                            it.copy(jellyfinStreamMode = mode, transcodeMaxBitrateMbps = mbps)
+                                        }
+                                    },
+                                    onLaunchPlayback = { payload: JellyfinPlayPayload ->
+                                        val hasEpisodePlaylist = payload.episodePlaylistIds.size > 1
+                                        val epUris = if (hasEpisodePlaylist) {
+                                            payload.episodePlaylistIds.mapIndexed { idx, id ->
+                                                if (idx == payload.episodeIndex) payload.resolved.streamUrl else "jellyfin://$id"
+                                            }
+                                        } else emptyList()
+                                        val epKeys = if (hasEpisodePlaylist) {
+                                            payload.episodePlaylistIds.map { "jf:$it" }
+                                        } else emptyList()
+
+                                        onPlayMedia(
+                                            PlayRequest(
+                                                title = payload.title,
+                                                uri = Uri.parse(payload.resolved.streamUrl),
+                                                mediaKey = "jf:${payload.itemId}",
+                                                sourceType = "JELLYFIN",
+                                                startPosMs = payload.startPositionMs,
+                                                jellyfinItemId = payload.itemId,
+                                                jellyfinMediaSourceId = payload.resolved.mediaSourceId,
+                                                jellyfinPlaySessionId = payload.resolved.playSessionId,
+                                                jellyfinBadge = payload.resolved.badgeLabel,
+                                                playlistUris = epUris,
+                                                playlistTitles = payload.episodePlaylistTitles,
+                                                playlistKeys = epKeys,
+                                                playlistJellyfinIds = payload.episodePlaylistIds,
+                                                playlistIndex = payload.episodeIndex
+                                            )
+                                        )
+                                    },
+                                    onNotify = { msg -> showNotice(msg) },
+                                    updateBannerSlot = updateBannerContent
+                                )
+                            }
+
+                            else -> {
+                                SettingsScreen(
+                                    settings = snapshot.settings,
+                                    historyCount = snapshot.history.size,
+                                    isCheckingUpdate = isCheckingUpdate,
+                                    updateStatusMessage = updateStatusMessage,
+                                    onUpdateSettings = { newSettings ->
+                                        snapshot = store.updateSettings { newSettings }
+                                        if (newSettings.defaultLocalView == "ALL_VIDEOS" && openedFolderName == null) {
+                                            localSegment = 1
+                                        } else if (newSettings.defaultLocalView == "FOLDERS" && openedFolderName == null) {
+                                            localSegment = 0
+                                        }
+                                    },
+                                    onResetSettings = {
+                                        snapshot = store.resetSettings()
+                                        showNotice("Setelan dikembalikan ke default")
+                                    },
+                                    onClearHistory = {
+                                        snapshot = store.clearHistory()
+                                        showNotice("Riwayat tontonan dibersihkan")
+                                    },
+                                    onCheckUpdate = {
+                                        scope.launch {
+                                            isCheckingUpdate = true
+                                            updateStatusMessage = "Memeriksa rilis terbaru di GitHub..."
+                                            updater.checkLatestRelease()
+                                                .onSuccess { info ->
+                                                    isCheckingUpdate = false
+                                                    if (info.isNewerThanCurrent && info.apkDownloadUrl != null) {
+                                                        availableRelease = info
+                                                        updateBannerDismissed = false
+                                                        updateStatusMessage = "Versi baru ${info.tagName} tersedia!"
+                                                        showNotice("Pembaruan ${info.tagName} tersedia")
+                                                        activeTab = if (snapshot.settings.preferredSource == MediaSourceMode.JELLYFIN) {
+                                                            TAB_JELLYFIN
+                                                        } else TAB_LOCAL
+                                                    } else {
+                                                        updateStatusMessage = "Sudah versi terbaru (v${BuildConfig.VERSION_NAME})"
+                                                        showNotice("Sudah versi terbaru (v${BuildConfig.VERSION_NAME})")
+                                                    }
                                                 }
-                                            }
-                                            .onFailure { err ->
-                                                isCheckingUpdate = false
-                                                updateStatusMessage = err.message ?: "Gagal memeriksa pembaruan"
-                                            }
+                                                .onFailure { err ->
+                                                    isCheckingUpdate = false
+                                                    val msg = err.message ?: "Gagal memeriksa pembaruan"
+                                                    updateStatusMessage = msg
+                                                    showNotice(msg)
+                                                }
+                                        }
                                     }
-                                }
-                            )
+                                )
+                            }
                         }
                     }
                 }
 
-                // BOTTOM NAVIGATION BAR 100% SIMETRIS (Lokal | Jellyfin | Setelan)
-                HorizontalDivider(color = PxColors.Border, thickness = 1.dp)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(PxColors.NavBarBg)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                // DOCKED BOTTOM NAVIGATION BAR 68dp IDENTIK PX-CLONE (Lokal | Jellyfin | Setelan)
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = PxColors.NavBarBg
                 ) {
-                    PxBottomNavItem(
-                        label = "Lokal",
-                        icon = Icons.Rounded.Folder,
-                        selected = activeTab == TAB_LOCAL,
-                        modifier = Modifier.weight(1f)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
                     ) {
-                        if (activeTab == TAB_LOCAL) {
-                            openedFolderName = null
-                        } else {
-                            activeTab = TAB_LOCAL
+                        HorizontalDivider(thickness = 1.dp, color = PxColors.Divider)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(68.dp)
+                                .padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            PxBottomNavItem(
+                                label = "Lokal",
+                                icon = Icons.Rounded.Folder,
+                                selected = activeTab == TAB_LOCAL,
+                                badgeDot = activeTab == TAB_LOCAL && localVideos.isNotEmpty(),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                if (activeTab == TAB_LOCAL) {
+                                    openedFolderName = null
+                                } else {
+                                    activeTab = TAB_LOCAL
+                                }
+                            }
+
+                            PxBottomNavItem(
+                                label = "Jellyfin",
+                                icon = Icons.Rounded.Dns,
+                                selected = activeTab == TAB_JELLYFIN,
+                                badgeDot = snapshot.activeJellyfinAccount != null,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                activeTab = TAB_JELLYFIN
+                            }
+
+                            PxBottomNavItem(
+                                label = "Setelan",
+                                icon = Icons.Rounded.Settings,
+                                selected = activeTab == TAB_SETTINGS,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                activeTab = TAB_SETTINGS
+                            }
                         }
-                    }
-
-                    PxBottomNavItem(
-                        label = "Jellyfin",
-                        icon = Icons.Rounded.Dns,
-                        selected = activeTab == TAB_JELLYFIN,
-                        badgeDot = snapshot.activeJellyfinAccount != null,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        activeTab = TAB_JELLYFIN
-                    }
-
-                    PxBottomNavItem(
-                        label = "Setelan",
-                        icon = Icons.Rounded.Settings,
-                        selected = activeTab == TAB_SETTINGS,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        activeTab = TAB_SETTINGS
                     }
                 }
             }
@@ -888,7 +962,7 @@ private fun SourceOptionCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick),
+            .pxPressClickable(pressedScale = 0.96f, onClick = onClick),
         color = PxColors.Surface,
         shape = RoundedCornerShape(18.dp),
         border = BorderStroke(1.dp, PxColors.Border)
@@ -954,46 +1028,39 @@ private fun PxBottomNavItem(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Surface(
+    Column(
         modifier = modifier
-            .height(42.dp)
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick),
-        color = if (selected) PxColors.SurfaceElevated else Color.Transparent,
-        shape = RoundedCornerShape(12.dp),
-        border = if (selected) BorderStroke(1.dp, PxColors.Border) else null
+            .pxPressClickable(pressedScale = 0.93f, onClick = onClick)
+            .padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
-        Row(
-            modifier = Modifier.fillMaxSize(),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = label,
-                    tint = if (selected) PxColors.TextPrimary else PxColors.TextMuted,
-                    modifier = Modifier.size(18.dp)
-                )
-                if (badgeDot) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(PxColors.DirectPlayGreen)
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.width(7.dp))
-            Text(
-                text = label,
-                fontSize = 12.5.sp,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) PxColors.TextPrimary else PxColors.TextMuted,
-                maxLines = 1
+        Box {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (selected) PxColors.TextPrimary else PxColors.TextSecondary,
+                modifier = Modifier.size(22.dp)
             )
+            if (badgeDot) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .align(Alignment.TopEnd)
+                        .clip(CircleShape)
+                        .background(PxColors.DirectPlayGreen)
+                )
+            }
         }
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (selected) PxColors.TextPrimary else PxColors.TextSecondary,
+            maxLines = 1
+        )
     }
 }
 
@@ -1023,7 +1090,8 @@ private fun LocalLibraryPane(
     onDismissResume: (String) -> Unit,
     onPlayHistoryEntry: (WatchHistoryEntry) -> Unit,
     onPlayLocalVideo: (LocalVideoItem, List<LocalVideoItem>, Boolean, DecoderMode?, Boolean) -> Unit,
-    onOpenVideoMenu: (LocalVideoItem) -> Unit
+    onOpenVideoMenu: (LocalVideoItem) -> Unit,
+    updateBannerSlot: @Composable () -> Unit
 ) {
     val historyMap = remember(snapshot.history) { snapshot.history.associateBy { it.mediaKey } }
 
@@ -1177,6 +1245,9 @@ private fun LocalLibraryPane(
                 }
             }
 
+            // IN-FLOW FLOATING UPDATE BANNER DI BAWAH HEADER (100% IDENTIK PX-CLONE)
+            updateBannerSlot()
+
             // Collapsible Search Bar
             AnimatedVisibility(
                 visible = showSearchBar,
@@ -1312,7 +1383,7 @@ private fun LocalResumeCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onPlay),
+            .pxPressClickable(pressedScale = 0.97f, onClick = onPlay),
         color = PxColors.Surface,
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, PxColors.Border)
@@ -1459,7 +1530,7 @@ private fun MxFolderListView(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .clickable { onOpenFolder(folder) },
+                    .pxPressClickable(pressedScale = 0.97f) { onOpenFolder(folder) },
                 color = PxColors.Surface,
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, PxColors.Border)
@@ -1655,7 +1726,7 @@ private fun MxVideoListRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(13.dp))
-            .clickable(onClick = onClick),
+            .pxPressClickable(pressedScale = 0.97f, onClick = onClick),
         color = PxColors.Surface,
         shape = RoundedCornerShape(13.dp),
         border = BorderStroke(1.dp, PxColors.Border)
@@ -1759,7 +1830,7 @@ private fun MxVideoGridCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(13.dp))
-            .clickable(onClick = onClick),
+            .pxPressClickable(pressedScale = 0.97f, onClick = onClick),
         color = PxColors.Surface,
         shape = RoundedCornerShape(13.dp),
         border = BorderStroke(1.dp, PxColors.Border)

@@ -2,15 +2,20 @@ package com.pratamax.pxplayer.ui.components
 
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
@@ -233,6 +239,37 @@ fun SectionLabel(text: String) {
     )
 }
 
+/**
+ * Animasi tekan pegas (0.95f) identik PX-Clone untuk seluruh tombol & kartu interaktif.
+ */
+fun Modifier.pxPressClickable(
+    enabled: Boolean = true,
+    pressedScale: Float = 0.95f,
+    onClick: () -> Unit
+): Modifier = composed {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed && enabled) pressedScale else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "px_press_scale"
+    )
+    this
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .clickable(
+            interactionSource = interactionSource,
+            indication = null,
+            enabled = enabled,
+            onClick = onClick
+        )
+}
+
 @Composable
 fun CircleIconAction(
     icon: ImageVector,
@@ -243,13 +280,43 @@ fun CircleIconAction(
         modifier = Modifier
             .size(38.dp)
             .clip(CircleShape)
-            .clickable(onClick = onClick),
+            .pxPressClickable(pressedScale = 0.92f, onClick = onClick),
         color = PxColors.Surface,
         shape = CircleShape,
         border = BorderStroke(1.dp, PxColors.Border)
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+@Composable
+fun SmallPillTag(
+    text: String,
+    active: Boolean = false,
+    onClick: () -> Unit = {}
+) {
+    Surface(
+        modifier = Modifier
+            .height(32.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .pxPressClickable(pressedScale = 0.94f, onClick = onClick),
+        color = if (active) PxColors.Primary else PxColors.Surface,
+        shape = RoundedCornerShape(10.dp),
+        border = if (active) null else BorderStroke(1.dp, PxColors.Border)
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = text,
+                fontSize = 12.sp,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (active) PxColors.OnPrimary else PxColors.TextSecondary,
+                maxLines = 1
+            )
         }
     }
 }
@@ -263,16 +330,16 @@ fun SegmentedTabItem(
 ) {
     Surface(
         modifier = modifier
-            .height(34.dp)
+            .height(32.dp)
             .clip(RoundedCornerShape(9.dp))
-            .clickable(onClick = onClick),
+            .pxPressClickable(pressedScale = 0.96f, onClick = onClick),
         color = if (selected) PxColors.Primary else Color.Transparent,
         shape = RoundedCornerShape(9.dp)
     ) {
         Box(contentAlignment = Alignment.Center) {
             Text(
                 text = label,
-                fontSize = 12.sp,
+                fontSize = 11.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                 color = if (selected) PxColors.OnPrimary else PxColors.TextSecondary,
                 maxLines = 1
@@ -388,7 +455,7 @@ fun FloatingUpdateBanner(
                         modifier = Modifier
                             .height(30.dp)
                             .clip(RoundedCornerShape(999.dp))
-                            .clickable(enabled = !isDownloading, onClick = onUpdateClick),
+                            .pxPressClickable(enabled = !isDownloading, pressedScale = 0.94f, onClick = onUpdateClick),
                         color = if (isDownloading) PxColors.SurfaceElevated else PxColors.Primary,
                         shape = RoundedCornerShape(999.dp),
                         border = if (isDownloading) BorderStroke(1.dp, PxColors.Border) else null
