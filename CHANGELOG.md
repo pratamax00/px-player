@@ -2,6 +2,10 @@
 
 Semua perubahan penting pada proyek ini dicatat dalam berkas ini.
 
+## [v0.8.1] — 2026-12-09
+
+- **Tombol Rotasi Manual Selalu Tersedia (Bersama Auto-Orientasi Pintar):** Menambahkan tombol **Putar Layar Manual** tepat di bilah bawah (sebelah Kunci Layar) sekaligus mengembalikan ikon **Rotasi Layar** ke default 5 ikon Quick-Bar ringkas ala MX Player. Rotasi manual kini membaca orientasi aktual perangkat (`Configuration.ORIENTATION_LANDSCAPE`) sehingga 1 ketukan selalu langsung memutar Potret ↔ Landscape tanpa bertabrakan dengan Auto-Orientasi.
+
 ## [v0.8.0] — 2026-12-09
 
 - **In-App Floating Window (Jendela Video Mengambang di Dalam Aplikasi):** Bisa mengecilkan pemutar video menjadi jendela melayang yang bisa digeser bebas di atas tab Lokal, Jellyfin, maupun Setelan (lewat Quick-Bar **Jendela In-App** atau menu `⋮` → **Putar di Jendela Mengambang**), lengkap dengan kontrol Play/Pause, Expand kembali ke layar penuh di detik yang sama, dan Tutup.

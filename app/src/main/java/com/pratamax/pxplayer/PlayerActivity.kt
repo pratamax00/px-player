@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.media.AudioManager
 import android.media.MediaMetadataRetriever
@@ -514,7 +515,8 @@ class PlayerActivity : ComponentActivity() {
                         reportJellyfinEvent("progress", posMs, paused)
                     },
                     onToggleOrientation = {
-                        requestedOrientation = if (requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) {
+                        val isCurrentlyLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                        requestedOrientation = if (isCurrentlyLandscape) {
                             ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                         } else {
                             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -1835,11 +1837,24 @@ private fun MxPlayerWindow(
 
                 val controlsSection: @Composable () -> Unit = {
                     Box(modifier = Modifier.fillMaxWidth()) {
-                        IconButton(
-                            onClick = { isLocked = true },
-                            modifier = Modifier.align(Alignment.CenterStart)
+                        Row(
+                            modifier = Modifier.align(Alignment.CenterStart),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Icon(Icons.Rounded.LockOpen, "Kunci", tint = Color.White, modifier = Modifier.size(22.dp))
+                            IconButton(onClick = { isLocked = true }) {
+                                Icon(Icons.Rounded.LockOpen, "Kunci", tint = Color.White, modifier = Modifier.size(22.dp))
+                            }
+                            IconButton(
+                                onClick = {
+                                    lastSmartOrientKey = uiState.media?.mediaKey
+                                    onToggleOrientation()
+                                    val willBePortrait = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                                    flashCenterToast(if (willBePortrait) "Rotasi: Potret" else "Rotasi: Landscape")
+                                }
+                            ) {
+                                Icon(Icons.Rounded.ScreenRotation, "Putar Layar Manual", tint = Color.White, modifier = Modifier.size(20.dp))
+                            }
                         }
 
                         Row(

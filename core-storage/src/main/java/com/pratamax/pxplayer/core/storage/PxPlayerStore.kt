@@ -38,7 +38,7 @@ data class CustomPlaylist(
     val createdAt: Long = System.currentTimeMillis()
 )
 
-val DEFAULT_QUICK_BAR_ITEMS = listOf("SLEEP", "EQ", "BG_PLAY", "PIP", "AB_LOOP")
+val DEFAULT_QUICK_BAR_ITEMS = listOf("EQ", "SPEED", "SCREENSHOT", "BG_PLAY", "ROTATE")
 
 data class JellyfinServerAccount(
     val id: String,
