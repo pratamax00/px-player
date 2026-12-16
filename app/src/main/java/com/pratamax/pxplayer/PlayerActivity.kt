@@ -149,6 +149,7 @@ import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import com.pratamax.pxplayer.core.jellyfin.JellyfinApiClient
 import com.pratamax.pxplayer.core.jellyfin.JellyfinMediaSegment
+import com.pratamax.pxplayer.core.player.ExternalSubtitleSpec
 import com.pratamax.pxplayer.core.player.Media3Engine
 import com.pratamax.pxplayer.core.player.PlayableMedia
 import com.pratamax.pxplayer.core.storage.AspectRatioMode
@@ -206,6 +207,9 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_JELLYFIN_BADGE = "extra_jellyfin_badge"
         const val EXTRA_HTTP_HEADER_KEYS = "extra_http_header_keys"
         const val EXTRA_HTTP_HEADER_VALUES = "extra_http_header_values"
+        const val EXTRA_SERVER_SUB_URLS = "extra_server_sub_urls"
+        const val EXTRA_SERVER_SUB_MIMES = "extra_server_sub_mimes"
+        const val EXTRA_SERVER_SUB_LABELS = "extra_server_sub_labels"
     }
 
     private lateinit var engine: Media3Engine
@@ -330,6 +334,18 @@ class PlayerActivity : ComponentActivity() {
             else -> emptyMap()
         }
 
+        val serverSubUrls = intent.getStringArrayListExtra(EXTRA_SERVER_SUB_URLS).orEmpty()
+        val serverSubMimes = intent.getStringArrayListExtra(EXTRA_SERVER_SUB_MIMES).orEmpty()
+        val serverSubLabels = intent.getStringArrayListExtra(EXTRA_SERVER_SUB_LABELS).orEmpty()
+        val initialServerSubs = serverSubUrls.mapIndexed { idx, url ->
+            ExternalSubtitleSpec(
+                uri = Uri.parse(url),
+                mimeType = serverSubMimes.getOrElse(idx) { MimeTypes.APPLICATION_SUBRIP },
+                label = serverSubLabels.getOrElse(idx) { "Subtitle Server #${idx + 1}" },
+                isDefault = idx == 0
+            )
+        }
+
         engine.load(
             PlayableMedia(
                 mediaKey = initialKey,
@@ -338,7 +354,8 @@ class PlayerActivity : ComponentActivity() {
                 sourceType = sourceType,
                 startPositionMs = startPos,
                 playbackBadge = initialBadge,
-                httpHeaders = initialHeaders
+                httpHeaders = initialHeaders,
+                serverSubtitles = initialServerSubs
             ),
             initialDecoder
         )
@@ -406,7 +423,16 @@ class PlayerActivity : ComponentActivity() {
                                         sourceType = "JELLYFIN",
                                         startPositionMs = resumePos,
                                         playbackBadge = resolved.badgeLabel,
-                                        httpHeaders = JellyfinApiClient.buildPlaybackHeaders(jfAcc)
+                                        httpHeaders = JellyfinApiClient.buildPlaybackHeaders(jfAcc),
+                                        serverSubtitles = resolved.externalSubtitles.map { sub ->
+                                            ExternalSubtitleSpec(
+                                                uri = Uri.parse(sub.url),
+                                                mimeType = sub.mimeType,
+                                                label = sub.label,
+                                                language = sub.language,
+                                                isDefault = sub.isDefault
+                                            )
+                                        }
                                     ),
                                     engine.state.value.decoderMode
                                 )
@@ -502,7 +528,16 @@ class PlayerActivity : ComponentActivity() {
                                         uri = Uri.parse(resolved.streamUrl),
                                         startPositionMs = curPos,
                                         playbackBadge = resolved.badgeLabel,
-                                        httpHeaders = JellyfinApiClient.buildPlaybackHeaders(jfAcc)
+                                        httpHeaders = JellyfinApiClient.buildPlaybackHeaders(jfAcc),
+                                        serverSubtitles = resolved.externalSubtitles.map { sub ->
+                                            ExternalSubtitleSpec(
+                                                uri = Uri.parse(sub.url),
+                                                mimeType = sub.mimeType,
+                                                label = sub.label,
+                                                language = sub.language,
+                                                isDefault = sub.isDefault
+                                            )
+                                        }
                                     ),
                                     engine.state.value.decoderMode
                                 )

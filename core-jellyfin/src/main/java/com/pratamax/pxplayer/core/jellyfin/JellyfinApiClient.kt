@@ -41,7 +41,24 @@ data class JellyfinStreamTrack(
     val codec: String,
     val language: String,
     val displayTitle: String,
+    val isDefault: Boolean,
+    val isExternal: Boolean = false,
+    val deliveryUrl: String = ""
+)
+
+data class JellyfinExternalSubtitle(
+    val url: String,
+    val mimeType: String,
+    val label: String,
+    val language: String,
     val isDefault: Boolean
+)
+
+data class QuickConnectInit(
+    val baseUrl: String,
+    val serverName: String,
+    val secret: String,
+    val code: String
 )
 
 data class JellyfinMediaItem(
@@ -54,6 +71,10 @@ data class JellyfinMediaItem(
     val durationMs: Long,
     val playbackPositionMs: Long,
     val isPlayed: Boolean,
+    val isFavorite: Boolean = false,
+    val supportsTranscoding: Boolean = true,
+    val genres: List<String> = emptyList(),
+    val studios: List<String> = emptyList(),
     val seriesId: String,
     val seriesName: String,
     val seasonId: String,
@@ -110,7 +131,8 @@ data class JellyfinResolvedPlayback(
     val playSessionId: String,
     val mediaSourceId: String,
     val isTranscoding: Boolean,
-    val badgeLabel: String
+    val badgeLabel: String,
+    val externalSubtitles: List<JellyfinExternalSubtitle> = emptyList()
 )
 
 object JellyfinImageCache {
@@ -204,12 +226,14 @@ object JellyfinApiClient {
                 val hostPort = if (parsed.port > 0) "${parsed.host}:${parsed.port}" else parsed.host
                 val path = parsed.path.trimEnd('/')
                 if (clean.startsWith("http://", true)) {
-                    candidates.add("https://$hostPort$path")
                     if (parsed.port == -1) {
+                        candidates.add("http://${parsed.host}:7805$path")
                         candidates.add("http://${parsed.host}:8096$path")
                     }
+                    candidates.add("https://$hostPort$path")
                 } else {
                     if (parsed.port == -1) {
+                        candidates.add("http://${parsed.host}:7805$path")
                         candidates.add("https://${parsed.host}:8920$path")
                         candidates.add("http://${parsed.host}:8096$path")
                     }
@@ -226,7 +250,7 @@ object JellyfinApiClient {
                 hostOnly.endsWith(".lan", true)
 
             if (hasExplicitPort) {
-                val port = hostPart.substringAfter(":").toIntOrNull() ?: 8096
+                val port = hostPart.substringAfter(":").toIntOrNull() ?: 7805
                 if (port == 443 || port == 8920) {
                     candidates.add("https://$hostPart$pathPart")
                     candidates.add("http://$hostPart$pathPart")
@@ -235,6 +259,7 @@ object JellyfinApiClient {
                     candidates.add("https://$hostPart$pathPart")
                 }
             } else if (isIpOrLocal) {
+                candidates.add("http://$hostPart:7805$pathPart")
                 candidates.add("http://$hostPart:8096$pathPart")
                 candidates.add("https://$hostPart:8920$pathPart")
                 candidates.add("https://$hostPart$pathPart")
@@ -242,6 +267,7 @@ object JellyfinApiClient {
             } else {
                 // Domain publik / reverse proxy (Cloudflare, Nginx, Caddy, Tailscale)
                 candidates.add("https://$hostPart$pathPart")
+                candidates.add("http://$hostPart:7805$pathPart")
                 candidates.add("http://$hostPart:8096$pathPart")
                 candidates.add("https://$hostPart:8920$pathPart")
                 candidates.add("http://$hostPart$pathPart")
@@ -522,6 +548,191 @@ object JellyfinApiClient {
     }
 
     /**
+     * Memulai sesi Quick Connect (Kode 6 Digit) pada PX-Stream v0.3.0 / Jellyfin.
+     */
+    suspend fun initiateQuickConnect(
+        rawServerUrl: String,
+        deviceId: String
+    ): Result<QuickConnectInit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val candidates = buildCandidateUrls(rawServerUrl)
+            require(candidates.isNotEmpty()) { "Alamat server tidak boleh kosong." }
+            var probed: ProbedServer? = null
+            for (cand in candidates) {
+                probed = probeServerCandidate(cand, deviceId)
+                if (probed != null) break
+            }
+            val baseUrl = probed?.resolvedBaseUrl ?: candidates.first()
+            val serverName = probed?.serverName ?: baseUrl.substringAfter("://")
+
+            val json = requestJson(
+                url = "$baseUrl/QuickConnect/Initiate",
+                method = "POST",
+                deviceId = deviceId,
+                token = null,
+                body = "{}"
+            )
+            val secret = json.optString("Secret")
+            val code = json.optString("Code")
+            if (secret.isBlank() || code.isBlank()) {
+                error("Server tidak mendukung Quick Connect.")
+            }
+            QuickConnectInit(baseUrl = baseUrl, serverName = serverName, secret = secret, code = code)
+        }
+    }
+
+    suspend fun pollQuickConnect(
+        baseUrl: String,
+        secret: String,
+        deviceId: String
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        runCatching {
+            val json = requestJson(
+                url = "$baseUrl/QuickConnect/Connect?secret=${enc(secret)}",
+                method = "GET",
+                deviceId = deviceId,
+                token = null,
+                body = null
+            )
+            json.optBoolean("Authenticated", false)
+        }
+    }
+
+    suspend fun authenticateQuickConnect(
+        init: QuickConnectInit,
+        deviceId: String
+    ): Result<JellyfinServerAccount> = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = JSONObject().apply { put("Secret", init.secret) }.toString()
+            val json = requestJson(
+                url = "${init.baseUrl}/Users/AuthenticateWithQuickConnect",
+                method = "POST",
+                deviceId = deviceId,
+                token = null,
+                body = body
+            )
+            val token = json.optString("AccessToken")
+            val userObj = json.optJSONObject("User")
+            val userId = userObj?.optString("Id").orEmpty()
+            val username = userObj?.optString("Name").orEmpty().ifBlank { "user" }
+            if (token.isBlank() || userId.isBlank()) {
+                error("Autentikasi Quick Connect belum disetujui di dashboard server.")
+            }
+            JellyfinServerAccount(
+                id = UUID.randomUUID().toString(),
+                serverName = init.serverName,
+                baseUrl = init.baseUrl,
+                userId = userId,
+                username = username,
+                accessToken = token,
+                deviceId = deviceId
+            )
+        }
+    }
+
+    /**
+     * Mengambil rak "Next Up" (Episode Berikutnya dari serial/anime yang sedang diikuti).
+     */
+    suspend fun getNextUpItems(account: JellyfinServerAccount): Result<List<JellyfinMediaItem>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val json = requestJson(
+                url = "${account.baseUrl}/Shows/NextUp?UserId=${account.userId}&Limit=16&Fields=Overview,MediaSources,MediaStreams",
+                method = "GET",
+                deviceId = account.deviceId,
+                token = account.accessToken,
+                body = null
+            )
+            parseItemArray(json.optJSONArray("Items"))
+        }
+    }
+
+    /**
+     * Tandai item sudah ditonton / belum ditonton di PX-Stream / Jellyfin.
+     */
+    suspend fun setPlayed(account: JellyfinServerAccount, itemId: String, played: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            requestRawWithFinalUrl(
+                url = "${account.baseUrl}/Users/${account.userId}/PlayedItems/$itemId",
+                method = if (played) "POST" else "DELETE",
+                deviceId = account.deviceId,
+                token = account.accessToken,
+                body = if (played) "{}" else null
+            )
+            Unit
+        }
+    }
+
+    /**
+     * Tandai / hapus Favorit item di PX-Stream / Jellyfin.
+     */
+    suspend fun setFavorite(account: JellyfinServerAccount, itemId: String, favorite: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            requestRawWithFinalUrl(
+                url = "${account.baseUrl}/Users/${account.userId}/FavoriteItems/$itemId",
+                method = if (favorite) "POST" else "DELETE",
+                deviceId = account.deviceId,
+                token = account.accessToken,
+                body = if (favorite) "{}" else null
+            )
+            Unit
+        }
+    }
+
+    private fun extractExternalSubtitles(
+        account: JellyfinServerAccount,
+        mediaSourceObj: JSONObject?,
+        fallbackDetail: JellyfinMediaItem?
+    ): List<JellyfinExternalSubtitle> {
+        val result = mutableListOf<JellyfinExternalSubtitle>()
+        val rawStreams = mediaSourceObj?.optJSONArray("MediaStreams")
+        if (rawStreams != null) {
+            for (i in 0 until rawStreams.length()) {
+                val st = rawStreams.optJSONObject(i) ?: continue
+                if (!st.optString("Type").equals("Subtitle", true)) continue
+                if (!st.optBoolean("IsExternal", false)) continue
+                val delivery = st.optString("DeliveryUrl")
+                if (delivery.isBlank()) continue
+                val fullBase = if (delivery.startsWith("http", true)) delivery else "${account.baseUrl}${if (delivery.startsWith("/")) "" else "/"}$delivery"
+                val finalUrl = if (fullBase.contains("api_key=", true)) fullBase else {
+                    "$fullBase${if (fullBase.contains("?")) "&" else "?"}api_key=${enc(account.accessToken)}"
+                }
+                val codec = st.optString("Codec", "srt").lowercase()
+                val mime = when (codec) {
+                    "vtt", "webvtt" -> "text/vtt"
+                    "ass", "ssa" -> "text/x-ssa"
+                    else -> "application/x-subrip"
+                }
+                val lang = st.optString("Language", "und")
+                val label = st.optString("DisplayTitle").ifBlank { "${lang.uppercase()} (${codec.uppercase()})" }
+                result.add(
+                    JellyfinExternalSubtitle(
+                        url = finalUrl,
+                        mimeType = mime,
+                        label = label,
+                        language = lang,
+                        isDefault = st.optBoolean("IsDefault", false)
+                    )
+                )
+            }
+        } else if (fallbackDetail != null) {
+            fallbackDetail.streams.filter { it.type.equals("Subtitle", true) && it.isExternal && it.deliveryUrl.isNotBlank() }.forEach { st ->
+                val fullBase = if (st.deliveryUrl.startsWith("http", true)) st.deliveryUrl else "${account.baseUrl}${if (st.deliveryUrl.startsWith("/")) "" else "/"}${st.deliveryUrl}"
+                val finalUrl = if (fullBase.contains("api_key=", true)) fullBase else {
+                    "$fullBase${if (fullBase.contains("?")) "&" else "?"}api_key=${enc(account.accessToken)}"
+                }
+                val codec = st.codec.lowercase()
+                val mime = when (codec) {
+                    "vtt", "webvtt" -> "text/vtt"
+                    "ass", "ssa" -> "text/x-ssa"
+                    else -> "application/x-subrip"
+                }
+                result.add(JellyfinExternalSubtitle(finalUrl, mime, st.displayTitle, st.language, st.isDefault))
+            }
+        }
+        return result
+    }
+
+    /**
      * Menghasilkan URL stream Direct Play (file asli tanpa transcode) ATAU HLS Transcode sesuai pilihan user.
      */
     suspend fun resolvePlaybackStream(
@@ -576,12 +787,14 @@ object JellyfinApiClient {
                     append("&playSessionId=$playSession")
                     append("&api_key=${enc(account.accessToken)}")
                 }
+                val extSubs = extractExternalSubtitles(account, firstSrc, detail)
                 return@runCatching JellyfinResolvedPlayback(
                     streamUrl = directUrl,
                     playSessionId = playSession,
                     mediaSourceId = msId,
                     isTranscoding = false,
-                    badgeLabel = "DIRECT PLAY"
+                    badgeLabel = "DIRECT PLAY",
+                    externalSubtitles = extSubs
                 )
             }
 
@@ -890,10 +1103,31 @@ object JellyfinApiClient {
         val userData = o.optJSONObject("UserData")
         val posTicks = userData?.optLong("PlaybackPositionTicks", 0L) ?: 0L
         val played = userData?.optBoolean("Played", false) ?: false
+        val favorite = userData?.optBoolean("IsFavorite", false) ?: false
 
         val firstSource = o.optJSONArray("MediaSources")?.optJSONObject(0)
         val msId = firstSource?.optString("Id").orEmpty().ifBlank { id }
         val container = firstSource?.optString("Container", "").orEmpty().uppercase()
+        val supportsTrans = firstSource?.optBoolean("SupportsTranscoding", true) ?: true
+
+        val genresList = buildList {
+            val gArr = o.optJSONArray("Genres")
+            if (gArr != null) {
+                for (i in 0 until gArr.length()) {
+                    val g = gArr.optString(i)
+                    if (g.isNotBlank()) add(g)
+                }
+            }
+        }
+        val studiosList = buildList {
+            val stArr = o.optJSONArray("Studios")
+            if (stArr != null) {
+                for (i in 0 until stArr.length()) {
+                    val stName = stArr.optJSONObject(i)?.optString("Name").orEmpty().ifBlank { stArr.optString(i) }
+                    if (stName.isNotBlank() && !stName.startsWith("{")) add(stName)
+                }
+            }
+        }
 
         val rawStreams = firstSource?.optJSONArray("MediaStreams") ?: o.optJSONArray("MediaStreams")
         val tracks = mutableListOf<JellyfinStreamTrack>()
@@ -917,7 +1151,9 @@ object JellyfinApiClient {
                         codec = codec,
                         language = lang,
                         displayTitle = disp,
-                        isDefault = st.optBoolean("IsDefault", false)
+                        isDefault = st.optBoolean("IsDefault", false),
+                        isExternal = st.optBoolean("IsExternal", false),
+                        deliveryUrl = st.optString("DeliveryUrl", "")
                     )
                 )
                 if (sType == "Video" && vCodec.isBlank()) {
@@ -953,6 +1189,10 @@ object JellyfinApiClient {
             durationMs = (ticks / 10_000L).coerceAtLeast(0L),
             playbackPositionMs = (posTicks / 10_000L).coerceAtLeast(0L),
             isPlayed = played,
+            isFavorite = favorite,
+            supportsTranscoding = supportsTrans,
+            genres = genresList,
+            studios = studiosList,
             seriesId = o.optString("SeriesId", ""),
             seriesName = o.optString("SeriesName", ""),
             seasonId = o.optString("SeasonId", ""),

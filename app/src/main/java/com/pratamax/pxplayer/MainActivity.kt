@@ -126,6 +126,12 @@ class MainActivity : FragmentActivity() {
                 putExtra(PlayerActivity.EXTRA_JELLYFIN_BADGE, req.jellyfinBadge)
             }
 
+            if (req.serverSubUrls.isNotEmpty()) {
+                putStringArrayListExtra(PlayerActivity.EXTRA_SERVER_SUB_URLS, ArrayList(req.serverSubUrls))
+                putStringArrayListExtra(PlayerActivity.EXTRA_SERVER_SUB_MIMES, ArrayList(req.serverSubMimes))
+                putStringArrayListExtra(PlayerActivity.EXTRA_SERVER_SUB_LABELS, ArrayList(req.serverSubLabels))
+            }
+
             if (req.httpHeaders.isNotEmpty()) {
                 putStringArrayListExtra(PlayerActivity.EXTRA_HTTP_HEADER_KEYS, ArrayList(req.httpHeaders.keys))
                 putStringArrayListExtra(PlayerActivity.EXTRA_HTTP_HEADER_VALUES, ArrayList(req.httpHeaders.values))

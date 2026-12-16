@@ -8,6 +8,14 @@ import kotlinx.coroutines.flow.StateFlow
 
 enum class ActiveEngine { MEDIA3, MPV }
 
+data class ExternalSubtitleSpec(
+    val uri: Uri,
+    val mimeType: String,
+    val label: String,
+    val language: String = "und",
+    val isDefault: Boolean = false
+)
+
 data class PlayableMedia(
     val mediaKey: String,
     val title: String,
@@ -18,7 +26,8 @@ data class PlayableMedia(
     val httpHeaders: Map<String, String> = emptyMap(),
     val externalSubtitleUri: Uri? = null,
     val externalSubtitleMime: String? = null,
-    val externalSubtitleLabel: String? = null
+    val externalSubtitleLabel: String? = null,
+    val serverSubtitles: List<ExternalSubtitleSpec> = emptyList()
 )
 
 data class MediaTrackInfo(

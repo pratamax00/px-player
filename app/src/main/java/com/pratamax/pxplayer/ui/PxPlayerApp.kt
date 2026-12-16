@@ -158,7 +158,10 @@ data class PlayRequest(
     val playlistKeys: List<String> = emptyList(),
     val playlistJellyfinIds: List<String> = emptyList(),
     val playlistIndex: Int = 0,
-    val httpHeaders: Map<String, String> = emptyMap()
+    val httpHeaders: Map<String, String> = emptyMap(),
+    val serverSubUrls: List<String> = emptyList(),
+    val serverSubMimes: List<String> = emptyList(),
+    val serverSubLabels: List<String> = emptyList()
 )
 
 private const val TAB_LOCAL = 0
@@ -610,7 +613,10 @@ fun PxPlayerApp(
                                                 playlistTitles = payload.episodePlaylistTitles,
                                                 playlistKeys = epKeys,
                                                 playlistJellyfinIds = payload.episodePlaylistIds,
-                                                playlistIndex = payload.episodeIndex
+                                                playlistIndex = payload.episodeIndex,
+                                                serverSubUrls = payload.resolved.externalSubtitles.map { it.url },
+                                                serverSubMimes = payload.resolved.externalSubtitles.map { it.mimeType },
+                                                serverSubLabels = payload.resolved.externalSubtitles.map { it.label }
                                             )
                                         )
                                     },
@@ -711,7 +717,7 @@ fun PxPlayerApp(
                             }
 
                             PxBottomNavItem(
-                                label = "Jellyfin",
+                                label = "Server",
                                 icon = Icons.Rounded.Dns,
                                 selected = activeTab == TAB_JELLYFIN,
                                 badgeDot = snapshot.activeJellyfinAccount != null,

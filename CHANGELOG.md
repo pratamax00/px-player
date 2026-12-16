@@ -2,6 +2,16 @@
 
 Semua perubahan penting pada proyek ini dicatat dalam berkas ini.
 
+## [v0.9.0] — 2026-12-16
+
+- **Integrasi Native PX-Stream `v0.3.0` (Tetap Kompatibel Jellyfin):**
+  - **Auto-Probe Port `:7805` & Branding Server:** Cukup ketik IP Tailscale/LAN (`100.99.15.68`) untuk otomatis mendeteksi PX-Stream di port `:7805` (sebelum `:8096`), tab diselaraskan menjadi **Server**, dan otomatis mengenali mode **PX-Stream • Direct Play Native (0% CPU transcoding)**.
+  - **Auto-Load Subtitle Sidecar dari Server (`.srt`/`.ass`/`.ssa`/`.vtt`):** Menghubungkan `DeliveryUrl` (`/Videos/{id}/{sourceId}/Subtitles/{index}/Stream.{ext}`) dari PX-Stream langsung ke `Media3Engine` agar semua subtitle eksternal di server otomatis tampil di menu `CC` (termasuk saat auto-next episode).
+  - **Rak *"Berikutnya (Next Up)"* (`/Shows/NextUp`):** Menampilkan episode selanjutnya dari anime/serial yang sedang diikuti tepat di beranda Server.
+  - **Tombol 1-Ketuk `Favorit Server (★)` & `Sudah Ditonton (✓)`:** Terhubung langsung ke `/Users/{uid}/FavoriteItems/{id}` & `/PlayedItems/{id}`, plus chip filter **`★ Favorit`** di pustaka Server.
+  - **Login Quick Connect (Kode 6 Digit):** Masuk ke PX-Stream cukup dengan menyetujui kode 6 digit di dashboard server (`/QuickConnect/*`) tanpa ketik sandi.
+  - **Tampilan Genre & Studio (AniList / `.nfo`):** Menampilkan chip Genre & Studio di halaman detail Anime/Film.
+
 ## [v0.8.1] — 2026-12-09
 
 - **Tombol Rotasi Manual Selalu Tersedia (Bersama Auto-Orientasi Pintar):** Menambahkan tombol **Putar Layar Manual** tepat di bilah bawah (sebelah Kunci Layar) sekaligus mengembalikan ikon **Rotasi Layar** ke default 5 ikon Quick-Bar ringkas ala MX Player. Rotasi manual kini membaca orientasi aktual perangkat (`Configuration.ORIENTATION_LANDSCAPE`) sehingga 1 ketukan selalu langsung memutar Potret ↔ Landscape tanpa bertabrakan dengan Auto-Orientasi.

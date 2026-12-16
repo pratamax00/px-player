@@ -43,14 +43,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -96,6 +100,7 @@ import com.pratamax.pxplayer.core.jellyfin.JellyfinImageCache
 import com.pratamax.pxplayer.core.jellyfin.JellyfinLibraryView
 import com.pratamax.pxplayer.core.jellyfin.JellyfinMediaItem
 import com.pratamax.pxplayer.core.jellyfin.JellyfinResolvedPlayback
+import com.pratamax.pxplayer.core.jellyfin.QuickConnectInit
 import com.pratamax.pxplayer.core.storage.JellyfinServerAccount
 import com.pratamax.pxplayer.core.storage.JellyfinStreamMode
 import com.pratamax.pxplayer.ui.components.CircleIconAction
@@ -139,7 +144,9 @@ fun JellyfinLibraryScreen(
     // Library browsing states
     var views by remember { mutableStateOf<List<JellyfinLibraryView>>(emptyList()) }
     var selectedView by remember { mutableStateOf<JellyfinLibraryView?>(null) }
+    var onlyFavorites by remember { mutableStateOf(false) }
     var resumeItems by remember { mutableStateOf<List<JellyfinMediaItem>>(emptyList()) }
+    var nextUpItems by remember { mutableStateOf<List<JellyfinMediaItem>>(emptyList()) }
     var libraryItems by remember { mutableStateOf<List<JellyfinMediaItem>>(emptyList()) }
     var isLoadingLibrary by remember { mutableStateOf(false) }
     var libraryError by remember { mutableStateOf<String?>(null) }
@@ -165,6 +172,7 @@ fun JellyfinLibraryScreen(
             }
             if (query.isBlank() && view == null) {
                 JellyfinApiClient.getResumeItems(acc).onSuccess { resumeItems = it }
+                JellyfinApiClient.getNextUpItems(acc).onSuccess { nextUpItems = it }
             }
             JellyfinApiClient.getLibraryItems(
                 account = acc,
@@ -423,7 +431,7 @@ fun JellyfinLibraryScreen(
                 }
             }
 
-            // Library Category Chips (Semua + Views asli dari Server Jellyfin)
+            // Library Category Chips (Semua + ★ Favorit + Views asli dari Server PX-Stream / Jellyfin)
             if (views.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(12.dp))
                 Row(
@@ -432,9 +440,19 @@ fun JellyfinLibraryScreen(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    LibraryChip("Semua", selectedView == null) { selectedView = null }
+                    LibraryChip("Semua", selectedView == null && !onlyFavorites) {
+                        selectedView = null
+                        onlyFavorites = false
+                    }
+                    LibraryChip("★ Favorit", onlyFavorites) {
+                        onlyFavorites = !onlyFavorites
+                        if (onlyFavorites) selectedView = null
+                    }
                     views.forEach { v ->
-                        LibraryChip(v.name, selectedView?.id == v.id) { selectedView = v }
+                        LibraryChip(v.name, selectedView?.id == v.id && !onlyFavorites) {
+                            onlyFavorites = false
+                            selectedView = v
+                        }
                     }
                 }
             }
@@ -473,27 +491,48 @@ fun JellyfinLibraryScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    // Baris Lanjutkan Menonton (Span penuh 3 kolom)
-                    if (selectedView == null && searchQuery.isBlank() && resumeItems.isNotEmpty()) {
+                    // Baris Lanjutkan Menonton & Next Up (Span penuh 3 kolom)
+                    if (selectedView == null && !onlyFavorites && searchQuery.isBlank() && (resumeItems.isNotEmpty() || nextUpItems.isNotEmpty())) {
                         item(span = { GridItemSpan(3) }) {
                             Column {
-                                Text(
-                                    text = "Lanjutkan Menonton",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = PxColors.TextPrimary
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    items(resumeItems, key = { "res:${it.id}" }) { resItem ->
-                                        JellyfinResumeCard(
-                                            account = activeAccount,
-                                            item = resItem,
-                                            onClick = { openedMovie = resItem }
-                                        )
+                                if (resumeItems.isNotEmpty()) {
+                                    Text(
+                                        text = "Lanjutkan Menonton",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PxColors.TextPrimary
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        items(resumeItems, key = { "res:${it.id}" }) { resItem ->
+                                            JellyfinResumeCard(
+                                                account = activeAccount,
+                                                item = resItem,
+                                                onClick = { openedMovie = resItem }
+                                            )
+                                        }
                                     }
+                                    Spacer(modifier = Modifier.height(12.dp))
                                 }
-                                Spacer(modifier = Modifier.height(8.dp))
+                                if (nextUpItems.isNotEmpty()) {
+                                    Text(
+                                        text = "Berikutnya (Next Up)",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PxColors.TextPrimary
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        items(nextUpItems, key = { "next:${it.id}" }) { nextItem ->
+                                            JellyfinResumeCard(
+                                                account = activeAccount,
+                                                item = nextItem,
+                                                onClick = { openedMovie = nextItem }
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                }
                                 Text(
                                     text = "Terbaru di Server",
                                     fontSize = 14.sp,
@@ -504,7 +543,8 @@ fun JellyfinLibraryScreen(
                         }
                     }
 
-                    items(libraryItems, key = { it.id }) { media ->
+                    val displayedItems = if (onlyFavorites) libraryItems.filter { it.isFavorite } else libraryItems
+                    items(displayedItems, key = { it.id }) { media ->
                         JellyfinPosterCard(
                             account = activeAccount,
                             item = media,
@@ -619,6 +659,29 @@ private fun JellyfinLoginView(
     var isScanningLan by remember { mutableStateOf(false) }
     var discoveredServers by remember { mutableStateOf<List<DiscoveredJellyfinServer>>(emptyList()) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var quickConnectInit by remember { mutableStateOf<QuickConnectInit?>(null) }
+
+    // Auto-polling Quick Connect saat kode 6 digit sedang aktif
+    LaunchedEffect(quickConnectInit?.secret) {
+        val qc = quickConnectInit ?: return@LaunchedEffect
+        while (quickConnectInit?.secret == qc.secret) {
+            kotlinx.coroutines.delay(2_500L)
+            val approved = JellyfinApiClient.pollQuickConnect(qc.baseUrl, qc.secret, deviceId).getOrDefault(false)
+            if (approved) {
+                isConnecting = true
+                JellyfinApiClient.authenticateQuickConnect(qc, deviceId)
+                    .onSuccess { acc ->
+                        quickConnectInit = null
+                        onLoginSuccess(acc)
+                    }
+                    .onFailure { err ->
+                        errorMessage = err.message ?: "Gagal autentikasi Quick Connect"
+                    }
+                isConnecting = false
+                break
+            }
+        }
+    }
 
     // Auto-pindai server Jellyfin di Wi-Fi/LAN saat form dibuka (sama seperti Findroid)
     LaunchedEffect(Unit) {
@@ -653,8 +716,8 @@ private fun JellyfinLoginView(
                         }
                     }
                     Column {
-                        Text("Hubungkan Server Jellyfin", style = MaterialTheme.typography.headlineSmall, color = PxColors.TextPrimary)
-                        Text("Akses pustaka film & serial milikmu secara native", fontSize = 11.5.sp, color = PxColors.TextMuted)
+                        Text("Hubungkan PX-Stream / Jellyfin", style = MaterialTheme.typography.headlineSmall, color = PxColors.TextPrimary)
+                        Text("Akses pustaka anime & film langsung dari servermu", fontSize = 11.5.sp, color = PxColors.TextMuted)
                     }
                 }
 
@@ -665,7 +728,7 @@ private fun JellyfinLoginView(
                 OutlinedTextField(
                     value = serverUrl,
                     onValueChange = { serverUrl = it },
-                    placeholder = { Text("192.168.1.10:8096 atau jellyfin.domain.com", color = PxColors.TextMuted, fontSize = 12.5.sp) },
+                    placeholder = { Text("100.99.15.68:7805 atau IP LAN", color = PxColors.TextMuted, fontSize = 12.5.sp) },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth(),
@@ -847,6 +910,73 @@ private fun JellyfinLoginView(
                         }
                     }
                 }
+
+                // LOGIN CEPAT QUICK CONNECT (KODE 6 DIGIT PX-STREAM v0.3.0 / JELLYFIN)
+                Spacer(modifier = Modifier.height(10.dp))
+                if (quickConnectInit != null) {
+                    val qc = quickConnectInit!!
+                    Surface(
+                        color = PxColors.Background,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, PxColors.DirectPlayGreen),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text("KODE QUICK CONNECT", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = PxColors.DirectPlayGreen)
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = qc.code.chunked(3).joinToString(" "),
+                                fontSize = 28.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = PxColors.TextPrimary
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Setujui kode ini di dashboard ${qc.serverName} (${qc.baseUrl})",
+                                fontSize = 11.sp,
+                                color = PxColors.TextMuted
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "Batalkan Kode",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = PxColors.Destructive,
+                                modifier = Modifier.clickable { quickConnectInit = null }
+                            )
+                        }
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                isConnecting = true
+                                errorMessage = null
+                                JellyfinApiClient.initiateQuickConnect(serverUrl, deviceId)
+                                    .onSuccess { quickConnectInit = it }
+                                    .onFailure { err -> errorMessage = err.message ?: "Quick Connect tidak tersedia" }
+                                isConnecting = false
+                            }
+                        },
+                        enabled = !isConnecting && serverUrl.isNotBlank(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PxColors.SurfaceElevated,
+                            contentColor = PxColors.DirectPlayGreen
+                        ),
+                        border = BorderStroke(1.dp, PxColors.Border)
+                    ) {
+                        Icon(Icons.Rounded.QrCode2, null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Masuk dengan Kode Quick Connect (6 Digit)", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
             }
         }
     }
@@ -945,11 +1075,129 @@ private fun JellyfinMovieDetailView(
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            // GENRE & STUDIO (AniList / .nfo dari PX-Stream v0.3.0)
+            if (detail.genres.isNotEmpty() || detail.studios.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    detail.studios.forEach { st ->
+                        SmallPillTag(text = st, active = true) {}
+                    }
+                    detail.genres.forEach { g ->
+                        SmallPillTag(text = g, active = false) {}
+                    }
+                }
+            }
 
-            // PILIHAN MODE STREAMING: DIRECT PLAY vs TRANSCODE
+            // TOMBOL 1-KETUK FAVORIT & SUDAH DITONTON (PX-Stream v0.3.0 / Jellyfin)
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            val nextFav = !detail.isFavorite
+                            detail = detail.copy(isFavorite = nextFav)
+                            scope.launch {
+                                JellyfinApiClient.setFavorite(account, detail.id, nextFav)
+                                    .onSuccess { onNotify(if (nextFav) "Ditambahkan ke Favorit Server" else "Dihapus dari Favorit Server") }
+                                    .onFailure { detail = detail.copy(isFavorite = !nextFav) }
+                            }
+                        },
+                    color = if (detail.isFavorite) PxColors.TranscodeAmber.copy(alpha = 0.16f) else PxColors.Surface,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, if (detail.isFavorite) PxColors.TranscodeAmber else PxColors.Border)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(vertical = 9.dp, horizontal = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (detail.isFavorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                            contentDescription = null,
+                            tint = if (detail.isFavorite) PxColors.TranscodeAmber else PxColors.TextPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (detail.isFavorite) "Favorit" else "Tandai Favorit",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (detail.isFavorite) PxColors.TranscodeAmber else PxColors.TextPrimary
+                        )
+                    }
+                }
+
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            val nextPlayed = !detail.isPlayed
+                            detail = detail.copy(isPlayed = nextPlayed)
+                            scope.launch {
+                                JellyfinApiClient.setPlayed(account, detail.id, nextPlayed)
+                                    .onSuccess { onNotify(if (nextPlayed) "Ditandai sudah ditonton" else "Ditandai belum ditonton") }
+                                    .onFailure { detail = detail.copy(isPlayed = !nextPlayed) }
+                            }
+                        },
+                    color = if (detail.isPlayed) PxColors.DirectPlayGreen.copy(alpha = 0.16f) else PxColors.Surface,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, if (detail.isPlayed) PxColors.DirectPlayGreen else PxColors.Border)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(vertical = 9.dp, horizontal = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            tint = if (detail.isPlayed) PxColors.DirectPlayGreen else PxColors.TextPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (detail.isPlayed) "Sudah Ditonton" else "Tandai Selesai",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (detail.isPlayed) PxColors.DirectPlayGreen else PxColors.TextPrimary
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // PILIHAN MODE STREAMING: DIRECT PLAY vs TRANSCODE (Auto Direct Play Only untuk PX-Stream)
             SectionLabel("Mode Pemutaran")
-            Surface(
+            if (!detail.supportsTranscoding) {
+                LaunchedEffect(detail.id) { chosenMode = JellyfinStreamMode.DIRECT_PLAY }
+                Surface(
+                    color = PxColors.DirectPlayGreen.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, PxColors.DirectPlayGreen),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Text("PX-Stream • Direct Play Native", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PxColors.DirectPlayGreen)
+                            Text("Streaming berkas asli • 0% CPU transcoding", fontSize = 11.sp, color = PxColors.TextSecondary)
+                        }
+                        Text("✓", color = PxColors.DirectPlayGreen, fontWeight = FontWeight.ExtraBold)
+                    }
+                }
+            } else Surface(
                 color = PxColors.Surface,
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, PxColors.Border),

@@ -318,13 +318,28 @@ class Media3Engine(private val context: Context) : PxPlaybackEngine {
         } else if (urlStr.contains(".mpd", ignoreCase = true)) {
             itemBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
         }
+        val subConfigs = mutableListOf<MediaItem.SubtitleConfiguration>()
+        media.serverSubtitles.forEach { s ->
+            subConfigs.add(
+                MediaItem.SubtitleConfiguration.Builder(s.uri)
+                    .setMimeType(s.mimeType)
+                    .setLanguage(s.language.ifBlank { "und" })
+                    .setLabel(s.label)
+                    .setSelectionFlags(if (s.isDefault) C.SELECTION_FLAG_DEFAULT else 0)
+                    .build()
+            )
+        }
         if (media.externalSubtitleUri != null && !media.externalSubtitleMime.isNullOrBlank()) {
-            val subConfig = MediaItem.SubtitleConfiguration.Builder(media.externalSubtitleUri)
-                .setMimeType(media.externalSubtitleMime)
-                .setLabel(media.externalSubtitleLabel ?: "Subtitle Eksternal")
-                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-                .build()
-            itemBuilder.setSubtitleConfigurations(listOf(subConfig))
+            subConfigs.add(
+                MediaItem.SubtitleConfiguration.Builder(media.externalSubtitleUri)
+                    .setMimeType(media.externalSubtitleMime)
+                    .setLabel(media.externalSubtitleLabel ?: "Subtitle Eksternal")
+                    .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                    .build()
+            )
+        }
+        if (subConfigs.isNotEmpty()) {
+            itemBuilder.setSubtitleConfigurations(subConfigs)
         }
         player.setMediaItem(itemBuilder.build())
         if (media.startPositionMs > 0L) {
