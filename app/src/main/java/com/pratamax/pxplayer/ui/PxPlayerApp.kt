@@ -255,11 +255,17 @@ fun PxPlayerApp(
     }
 
     LaunchedEffect(Unit) {
-        delay(450L)
+        delay(420L)
         showSplash = false
+    }
+
+    // Cek pembaruan langsung saat aplikasi dibuka (paralel dengan splash) dan tampilkan notifikasi instan
+    LaunchedEffect(Unit) {
         updater.checkLatestRelease().onSuccess { rel ->
             if (rel.isNewerThanCurrent && rel.apkDownloadUrl != null) {
                 availableRelease = rel
+                updateBannerDismissed = false
+                showNotice("Pembaruan PX-Player ${rel.tagName} tersedia!")
             }
         }
     }

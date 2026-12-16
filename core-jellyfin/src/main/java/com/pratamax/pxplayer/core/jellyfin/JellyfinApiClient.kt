@@ -350,8 +350,8 @@ object JellyfinApiClient {
                 deviceId = deviceId,
                 token = null,
                 body = null,
-                connectTimeoutMs = 6_000,
-                readTimeoutMs = 6_000
+                connectTimeoutMs = 3_500,
+                readTimeoutMs = 4_000
             )
             val json = JSONObject(res.body)
             val name = json.optString("ServerName").ifBlank { candidateBase.substringAfter("://") }
@@ -1232,8 +1232,8 @@ object JellyfinApiClient {
         deviceId: String,
         token: String?,
         body: String?,
-        connectTimeoutMs: Int = 10_000,
-        readTimeoutMs: Int = 15_000
+        connectTimeoutMs: Int = 5_000,
+        readTimeoutMs: Int = 8_000
     ): HttpResponseWithUrl {
         var currentUrl = url
         var currentMethod = method

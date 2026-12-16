@@ -11,6 +11,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -55,6 +56,8 @@ import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -62,11 +65,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.pratamax.pxplayer.BuildConfig
+import com.pratamax.pxplayer.R
 import com.pratamax.pxplayer.core.updater.ReleaseInfo
 import com.pratamax.pxplayer.ui.theme.PxColors
 
 /**
- * Logo geometris PX 1:1 seragam antar produk PX + wordmark "PLAYER".
+ * Logo geometris PX 1:1 seragam langsung dari ikon resmi aplikasi (ic_launcher_foreground).
  */
 @Composable
 fun PxPlayerLogoBox(
@@ -74,77 +78,25 @@ fun PxPlayerLogoBox(
     cornerRadius: Dp = 22.dp,
     compact: Boolean = false
 ) {
-    Column(
+    Box(
         modifier = Modifier
             .size(boxSize)
             .clip(RoundedCornerShape(cornerRadius))
             .background(Color.Black)
             .border(1.dp, Color(0xFF262626), RoundedCornerShape(cornerRadius)),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+        contentAlignment = Alignment.Center
     ) {
-        Canvas(
-            modifier = Modifier.size(
-                width = if (compact) 25.dp else 56.dp,
-                height = if (compact) 18.dp else 40.dp
-            )
-        ) {
-            val sx = size.width / 62f
-            val sy = size.height / 44f
-            fun px(x: Float) = (x - 23f) * sx
-            fun py(y: Float) = (y - 32f) * sy
-
-            val pPath = Path().apply {
-                fillType = PathFillType.EvenOdd
-                moveTo(px(24f), py(33f))
-                lineTo(px(44f), py(33f))
-                cubicTo(px(51.5f), py(33f), px(55f), py(37.5f), px(55f), py(44.5f))
-                cubicTo(px(55f), py(51.5f), px(51.5f), py(56f), px(44f), py(56f))
-                lineTo(px(33f), py(56f))
-                lineTo(px(33f), py(75f))
-                lineTo(px(24f), py(75f))
-                close()
-
-                moveTo(px(33f), py(40.5f))
-                lineTo(px(42.5f), py(40.5f))
-                cubicTo(px(45.5f), py(40.5f), px(46.8f), py(42f), px(46.8f), py(44.5f))
-                cubicTo(px(46.8f), py(47f), px(45.5f), py(48.5f), px(42.5f), py(48.5f))
-                lineTo(px(33f), py(48.5f))
-                close()
-            }
-            val xMain = Path().apply {
-                moveTo(px(55f), py(33f))
-                lineTo(px(64.5f), py(33f))
-                lineTo(px(84f), py(75f))
-                lineTo(px(74.5f), py(75f))
-                close()
-            }
-            val xTopWing = Path().apply {
-                moveTo(px(74.5f), py(33f))
-                lineTo(px(84f), py(33f))
-                lineTo(px(75.8f), py(50.6f))
-                lineTo(px(71.1f), py(40.3f))
-                close()
-            }
-            val xBotWing = Path().apply {
-                moveTo(px(63.2f), py(57.4f))
-                lineTo(px(67.9f), py(67.7f))
-                lineTo(px(64.5f), py(75f))
-                lineTo(px(55f), py(75f))
-                close()
-            }
-            drawPath(pPath, color = Color.White)
-            drawPath(xMain, color = Color.White)
-            drawPath(xTopWing, color = Color(0xFFD4D4D8))
-            drawPath(xBotWing, color = Color(0xFFD4D4D8))
-        }
-        Spacer(modifier = Modifier.height(if (compact) 2.dp else 6.dp))
-        Text(
-            text = "PLAYER",
-            color = Color(0xFFD4D4D8),
-            fontSize = if (compact) 5.5.sp else 9.5.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = if (compact) 1.0.sp else 2.6.sp
+        Image(
+            painter = painterResource(id = R.drawable.ic_launcher_foreground),
+            contentDescription = "PX-Player",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val s = if (compact) 1.46f else 1.42f
+                    scaleX = s
+                    scaleY = s
+                }
         )
     }
 }

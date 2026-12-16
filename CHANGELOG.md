@@ -2,6 +2,12 @@
 
 Semua perubahan penting pada proyek ini dicatat dalam berkas ini.
 
+## [v0.9.1] — 2026-12-16
+
+- **Perbaikan Koneksi PX-Stream "Muter Doang":** Mengubah pemuatan pustaka server menjadi *fail-fast* (`connectTimeout = 5 dtk`, probe `3.5 dtk`) dan paralel (`async`) agar tidak lagi berputar 40–60 detik saat server lama mati/berhenti, membersihkan state saat ganti akun, serta menambahkan tombol **Ganti Server** langsung di layar error.
+- **Penyelarasan Logo Header Lokal 1:1 dengan Ikon Aplikasi:** `PxPlayerLogoBox` kini merender langsung drawable resmi `ic_launcher_foreground` sehingga logo di header Lokal, Splash Screen, dan Onboarding 100% identik dengan ikon aplikasi.
+- **Notifikasi Update Langsung Muncul Saat Aplikasi Dibuka:** Pengecekan pembaruan GitHub kini berjalan paralel sejak awal splash screen dan langsung menampilkan banner & notifikasi *"Pembaruan PX-Player vX.Y.Z tersedia!"* begitu aplikasi terbuka.
+
 ## [v0.9.0] — 2026-12-16
 
 - **Integrasi Native PX-Stream `v0.3.0` (Tetap Kompatibel Jellyfin):**

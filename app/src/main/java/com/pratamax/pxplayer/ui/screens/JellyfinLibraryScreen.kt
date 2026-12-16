@@ -108,6 +108,8 @@ import com.pratamax.pxplayer.ui.components.SectionLabel
 import com.pratamax.pxplayer.ui.components.SmallPillTag
 import com.pratamax.pxplayer.ui.components.pxPressClickable
 import com.pratamax.pxplayer.ui.theme.PxColors
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 data class JellyfinPlayPayload(
@@ -164,28 +166,48 @@ fun JellyfinLibraryScreen(
             isLoadingLibrary = true
             libraryError = null
             if (views.isEmpty()) {
-                JellyfinApiClient.getLibraryViews(acc).onSuccess { loadedViews ->
-                    views = loadedViews
-                }.onFailure { err ->
-                    libraryError = err.message
+                val viewRes = JellyfinApiClient.getLibraryViews(acc)
+                if (viewRes.isFailure) {
+                    libraryError = viewRes.exceptionOrNull()?.message ?: "Server tidak merespons (${acc.baseUrl})"
+                    isLoadingLibrary = false
+                    return@launch
                 }
+                views = viewRes.getOrDefault(emptyList())
             }
-            if (query.isBlank() && view == null) {
-                JellyfinApiClient.getResumeItems(acc).onSuccess { resumeItems = it }
-                JellyfinApiClient.getNextUpItems(acc).onSuccess { nextUpItems = it }
-            }
-            JellyfinApiClient.getLibraryItems(
-                account = acc,
-                parentId = view?.id,
-                collectionType = view?.collectionType,
-                searchQuery = query
-            ).onSuccess { items ->
-                libraryItems = items
-            }.onFailure { err ->
-                libraryError = err.message ?: "Gagal memuat pustaka Jellyfin"
+            coroutineScope {
+                val resumeDeferred = if (query.isBlank() && view == null) {
+                    async { JellyfinApiClient.getResumeItems(acc).getOrNull() }
+                } else null
+                val nextUpDeferred = if (query.isBlank() && view == null) {
+                    async { JellyfinApiClient.getNextUpItems(acc).getOrNull() }
+                } else null
+                val itemsDeferred = async {
+                    JellyfinApiClient.getLibraryItems(
+                        account = acc,
+                        parentId = view?.id,
+                        collectionType = view?.collectionType,
+                        searchQuery = query
+                    )
+                }
+
+                resumeDeferred?.await()?.let { resumeItems = it }
+                nextUpDeferred?.await()?.let { nextUpItems = it }
+                itemsDeferred.await()
+                    .onSuccess { items -> libraryItems = items }
+                    .onFailure { err -> libraryError = err.message ?: "Gagal memuat pustaka server" }
             }
             isLoadingLibrary = false
         }
+    }
+
+    LaunchedEffect(activeAccount?.id) {
+        views = emptyList()
+        selectedView = null
+        onlyFavorites = false
+        resumeItems = emptyList()
+        nextUpItems = emptyList()
+        libraryItems = emptyList()
+        libraryError = null
     }
 
     LaunchedEffect(activeAccount?.id, selectedView?.id, searchQuery) {
@@ -477,11 +499,18 @@ fun JellyfinLibraryScreen(
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(libraryError.orEmpty(), fontSize = 12.sp, color = PxColors.TextMuted)
                     Spacer(modifier = Modifier.height(14.dp))
-                    Button(
-                        onClick = { reloadLibrary(activeAccount, selectedView, searchQuery) },
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = PxColors.Primary, contentColor = PxColors.OnPrimary)
-                    ) { Text("Coba Lagi", fontWeight = FontWeight.SemiBold) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = { reloadLibrary(activeAccount, selectedView, searchQuery) },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = PxColors.Primary, contentColor = PxColors.OnPrimary)
+                        ) { Text("Coba Lagi", fontWeight = FontWeight.SemiBold) }
+                        Button(
+                            onClick = { showServerSwitcher = true },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = PxColors.SurfaceElevated, contentColor = PxColors.TextPrimary)
+                        ) { Text("Ganti Server", fontWeight = FontWeight.SemiBold) }
+                    }
                 }
             } else {
                 LazyVerticalGrid(
